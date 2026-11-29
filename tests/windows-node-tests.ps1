@@ -74,10 +74,14 @@ Assert-NodePlan -State $ambiguous -Expected 'OtherNode' -ExplicitMigration
 $nodeModule = Get-Module Dotfiles.WindowsNode
 & $nodeModule {
     function script:dotfilesFakeDefault { $global:LASTEXITCODE = 0; return $script:testDefaultOutput }
+    function script:Test-DotfilesNvmNodeVersion { param($NvmExecutable, $Version) return $script:nodeVersionValid -and $Version -eq '26.13.0' }
     $script:testDefaultOutput = "Default  : none`nLast     : v24.22.1"
+    $script:nodeVersionValid = $true
     if (Test-DotfilesNvmDefault -NvmExecutable 'dotfilesFakeDefault') { throw 'Previous Node version must not be mistaken for the default.' }
     $script:testDefaultOutput = "Default  : v26.13.0`nLast     : v24.22.1"
     if (-not (Test-DotfilesNvmDefault -NvmExecutable 'dotfilesFakeDefault')) { throw 'Valid default was not detected.' }
+    $script:nodeVersionValid = $false
+    if (Test-DotfilesNvmDefault -NvmExecutable 'dotfilesFakeDefault') { throw 'A default pointing to a missing or broken Node executable must be rejected.' }
     $script:testDefault = $true
     $script:testInstallCount = 0
     function script:Get-DotfilesNodeState {
@@ -85,7 +89,8 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     }
     function script:Test-DotfilesNvmDefault { param($NvmExecutable) return $script:testDefault }
     function script:Install-DotfilesNodeLts { param($NvmExecutable) $script:testInstallCount++ }
-    function script:dotfilesFakeNvm { $global:LASTEXITCODE = 0; return '[]' }
+    $script:installedOutput = '[]'
+    function script:dotfilesFakeNvm { $global:LASTEXITCODE = 0; return $script:installedOutput }
     Invoke-DotfilesNvmBootstrap
     if ($script:testInstallCount -ne 0) { throw 'A valid NVM default must not be changed.' }
     $script:testDefault = $false
@@ -93,6 +98,21 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     if ($script:testInstallCount -ne 0) { throw 'Dry-run must not install Node.' }
     Invoke-DotfilesNvmBootstrap
     if ($script:testInstallCount -ne 1) { throw 'NVM without a default must install Node LTS.' }
+    $script:installedOutput = '[{"default":true}]'
+    $failed = $false
+    try { Invoke-DotfilesNvmBootstrap } catch { $failed = $true }
+    if (-not $failed -or $script:testInstallCount -ne 1) { throw 'An unverifiable installed default must not be silently replaced.' }
+
+    function script:Get-DotfilesNodeState {
+        [pscustomobject]@{ NvmExecutable = $null; HasLegacyNvm = $false; OtherNodePaths = @(); HasStandaloneNode = $true; StandaloneIds = @('OpenJS.NodeJS.LTS'); StandalonePaths = @('C:\Program Files\nodejs\node.exe') }
+    }
+    $script:inventoryCalls = 0
+    function script:Save-DotfilesNodeInventory { param($State) $script:inventoryCalls++; throw 'Unexpected inventory write.' }
+    function script:Read-Host { param($Prompt) return 'n' }
+    Invoke-DotfilesNvmBootstrap -DryRun -ExplicitMigration
+    Invoke-DotfilesNvmBootstrap -NonInteractive
+    Invoke-DotfilesNvmBootstrap
+    if ($script:inventoryCalls -ne 0 -or $script:testInstallCount -ne 1) { throw 'Dry run, noninteractive mode, and refusal must not start a migration.' }
 }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 

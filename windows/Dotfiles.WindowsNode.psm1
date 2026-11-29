@@ -147,11 +147,22 @@ function Save-DotfilesNodeInventory {
     return $file
 }
 
+function Test-DotfilesNvmNodeVersion {
+    param([Parameter(Mandatory = $true)][string]$NvmExecutable, [Parameter(Mandatory = $true)][string]$Version)
+    try {
+        $node = Join-Path (Split-Path -Parent $NvmExecutable) "installs\v$Version\node.exe"
+        if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { return $false }
+        $actual = @(& $node --version 2>$null)
+        return ($LASTEXITCODE -eq 0 -and $actual.Count -eq 1 -and $actual[0].Trim() -eq "v$Version")
+    } catch { return $false }
+}
+
 function Test-DotfilesNvmDefault {
     param([Parameter(Mandatory = $true)][string]$NvmExecutable)
     try {
         $default = (& $NvmExecutable default 2>$null | Out-String).Trim()
-        return ($LASTEXITCODE -eq 0 -and $default -match '(?m)^\s*Default\s*:\s*v?\d+\.\d+\.\d+\s*$')
+        if ($LASTEXITCODE -ne 0 -or $default -notmatch '(?m)^\s*Default\s*:\s*v?(\d+\.\d+\.\d+)\s*$') { return $false }
+        return Test-DotfilesNvmNodeVersion -NvmExecutable $NvmExecutable -Version $Matches[1]
     } catch {
         return $false
     }
