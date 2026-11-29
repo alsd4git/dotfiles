@@ -5,6 +5,7 @@ param(
     [switch]$Force,
     [switch]$Minimal,
     [switch]$MigratePowerShellToMsi,
+    [switch]$MigratePowerShellToZip,
     [switch]$MigrateNodeToNvm,
     [switch]$CleanBackups,
     [switch]$Sync,
@@ -17,7 +18,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $windowsPackageModule = Join-Path $PSScriptRoot 'windows\Dotfiles.WindowsPackages.psm1'
 Import-Module -Name $windowsPackageModule -Force
-$windowsPowerShellModule = Join-Path $PSScriptRoot 'windows\Dotfiles.WindowsPowerShell.psm1'
+$windowsPowerShellModule = Join-Path $PSScriptRoot 'windows\Dotfiles.WindowsPowerShellZip.psm1'
 Import-Module -Name $windowsPowerShellModule -Force
 $windowsNodeModule = Join-Path $PSScriptRoot 'windows\Dotfiles.WindowsNode.psm1'
 Import-Module -Name $windowsNodeModule -Force
@@ -549,7 +550,7 @@ function Get-WindowsPackageComparison {
                 switch ($section.Manager) {
                     'Winget' {
                         if ($package.Id -eq 'Microsoft.PowerShell') {
-                            $installed = Test-DotfilesPwshMsiPresent
+                            $installed = Test-DotfilesPowerShellZipPresent
                         } else {
                             $installed = Test-WingetPackageInstalled -PackageId $package.Id -Source $package.Source
                         }
@@ -610,7 +611,7 @@ function Install-WindowsPackageBaseline {
             foreach ($packageEntry in $section.Packages) {
                 $package = Resolve-WindowsPackageEntry -PackageEntry $packageEntry -Manager $section.Manager
                 if ($section.Manager -eq 'Winget' -and $package.Id -eq 'Microsoft.PowerShell') {
-                    Invoke-DotfilesPowerShellBootstrap -RepoRoot $PSScriptRoot -DryRun:$DryRun -NonInteractive:$Force -ExplicitMigration:$MigratePowerShellToMsi
+                    Invoke-DotfilesPowerShellZipBootstrap -RepoRoot $PSScriptRoot -DryRun:$DryRun -NonInteractive:$Force -ExplicitMigration:$MigratePowerShellToZip
                     continue
                 }
                 if ($section.Manager -eq 'Winget' -and $package.Id -eq 'AuthorSoftware.NVMWindows') {
@@ -622,11 +623,7 @@ function Install-WindowsPackageBaseline {
 
                 switch ($section.Manager) {
                     'Winget' {
-                        if ($package.Id -eq 'Microsoft.PowerShell') {
-                            $installed = Test-DotfilesPwshMsiPresent
-                        } else {
-                            $installed = Test-WingetPackageInstalled -PackageId $package.Id -Source $package.Source
-                        }
+                        $installed = Test-WingetPackageInstalled -PackageId $package.Id -Source $package.Source
                     }
                     'NpmGlobal' { $installed = Test-NpmGlobalPackageInstalled -PackageName $package.Name }
                 }
@@ -747,8 +744,11 @@ if ($RestoreGitDefaults -and ($Sync -or $Minimal -or $Force -or $CleanBackups)) 
     throw '-RestoreGitDefaults cannot be combined with installation options.'
 }
 
-if ($MigratePowerShellToMsi -and ($Minimal -or $Sync -or $RestoreGitDefaults -or $CleanBackups)) {
-    throw '-MigratePowerShellToMsi requires a normal package run. Use the standalone Windows PowerShell 5.1 migration helper if needed.'
+if ($MigratePowerShellToMsi) {
+    throw '-MigratePowerShellToMsi is retired. Use -MigratePowerShellToZip to install the official ZIP alongside existing installations.'
+}
+if ($MigratePowerShellToZip -and ($Minimal -or $Sync -or $RestoreGitDefaults -or $CleanBackups)) {
+    throw '-MigratePowerShellToZip requires a normal package run.'
 }
 
 if ($MigrateNodeToNvm -and ($Minimal -or $Sync -or $RestoreGitDefaults)) {
