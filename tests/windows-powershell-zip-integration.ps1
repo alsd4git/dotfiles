@@ -29,7 +29,7 @@ try {
     if (@(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*').Count -ne 0) { throw 'Idempotent update created a backup.' }
 
     @{ Version = '0.0.0'; Source = 'integration fixture' } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 180'))
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('while ($true) { Start-Sleep -Seconds 30 }'))
     $running = Start-Process -FilePath $exe -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -WindowStyle Hidden -PassThru
     try {
         Start-Sleep -Seconds 2
@@ -37,6 +37,7 @@ try {
         $updated = $false
         try { Install-DotfilesPowerShellZip -Destination $target; $updated = $true }
         catch { Write-Host "Update failed while a process was active; verifying recovery: $($_.Exception.Message)" }
+        if ($running.HasExited) { throw 'The test PowerShell process exited before the update attempt finished.' }
     } finally {
         if (-not $running.HasExited) { Stop-Process -InputObject $running -Force }
         $running.WaitForExit()
