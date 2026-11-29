@@ -157,7 +157,7 @@ A WinGet entry can be either a package ID string or a structured entry with an e
 
 The core manifest still lists `Microsoft.PowerShell`, but the installer treats it specially. Starting with PowerShell 7.6, a generic WinGet install selects **MSIX** by default, which exposes `pwsh.exe` through an App Execution Alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`. That alias can fail from Windows OpenSSH or other service logon contexts. For this bootstrap we therefore require the **MSI (wix)** installer, with a stable real executable at `C:\Program Files\PowerShell\7\pwsh.exe`. See [Microsoft's PowerShell installation guide](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows) and [OpenSSH App Execution Alias issue](https://github.com/PowerShell/Win32-OpenSSH/issues/2449).
 
-The current bootstrap targets **7.6.9 MSI** with `--installer-type wix --version 7.6.9.0`. Microsoft has announced that **7.7 and later will not ship MSI installers**, so do not silently switch this path to MSIX during a future upgrade; reassess a fixed-path ZIP/launcher approach for 7.7+. The installed PowerShell 7.6 MSI continues to use the usual supported servicing policy.
+The current bootstrap targets **7.6.10 MSI** with `--installer-type wix --version 7.6.10.0`. PowerShell 7.7 and later have no MSI package. Microsoft also publishes a ZIP distribution that can run from a fixed path, but it requires a separate update process. The Store/MSIX package can update independently and coexist with MSI; a launcher for it does not remove its sandbox or remoting limitations. See the [official installation guide](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows). The installed PowerShell 7.6 MSI continues to use the usual supported servicing policy.
 
 Behavior:
 
@@ -437,4 +437,4 @@ Run the repository smoke test with PowerShell 7:
 pwsh -File .\tests\windows-smoke.ps1
 ```
 
-The smoke test parses the PowerShell sources, validates manifest normalization, performs a minimal dry-run, uses temporary HOME/Git state for the lifecycle checks, applies `-Sync`, and verifies `-RestoreGitDefaults`.
+The smoke test parses PowerShell sources and runs isolated module tests. Its installer lifecycle checks run only when `DOTFILES_DISPOSABLE_WINDOWS=1` is set in a disposable Windows environment; they invoke `-Sync` and `-RestoreGitDefaults` and must not be run on the host.
