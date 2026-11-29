@@ -75,6 +75,25 @@ try {
     if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'Permission failure left PowerShell unusable.' }
     Install-DotfilesPowerShellZip -Destination $target
     Write-Host 'Windows ZIP permission failure and retry passed.'
+
+    # Inject an error after the old installation has been moved aside.
+    @{ Version = '0.0.0'; Source = 'rollback fixture' } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    $beforeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $backupCount = @(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*').Count
+    $originalMove = (Get-Item Function:\Move-DotfilesStagedPowerShellZip).ScriptBlock
+    function Move-DotfilesStagedPowerShellZip { param($Source, $Destination) throw 'Simulated final move failure.' }
+    try {
+        $failed = $false
+        try { Install-DotfilesPowerShellZip -Destination $target }
+        catch { if ($_.Exception.Message -match 'Simulated final move failure') { $failed = $true } else { throw } }
+        if (-not $failed) { throw 'Expected the injected final move failure.' }
+    } finally { Set-Item -Path Function:\Move-DotfilesStagedPowerShellZip -Value $originalMove }
+    if (-not (Test-Path -LiteralPath $exe) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $beforeHash) { throw 'Rollback did not restore the previous executable.' }
+    if (@(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*').Count -ne $backupCount) { throw 'Rollback left an extra displaced installation.' }
+    $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'PowerShell was unusable after rollback.' }
+    Install-DotfilesPowerShellZip -Destination $target
+    Write-Host 'Windows ZIP rollback and retry passed.'
     Write-Host 'Windows ZIP installation, idempotence, and update integration passed.'
 } finally {
     if ((Test-Path -LiteralPath $root) -and (Split-Path -Parent (Resolve-Path -LiteralPath $root).Path) -eq $tempRoot -and (Split-Path -Leaf $root) -match '^dotfiles-pwsh-integration-[a-f0-9]{32}$') {

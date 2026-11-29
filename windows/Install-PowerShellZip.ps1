@@ -17,6 +17,11 @@ function Add-DotfilesPowerShellZipPath {
     Write-Host 'Added the ZIP directory to the user PATH. Machine PATH entries can take precedence.'
 }
 
+function Move-DotfilesStagedPowerShellZip {
+    param([string]$Source, [string]$Destination)
+    [IO.Directory]::Move($Source, $Destination)
+}
+
 function Install-DotfilesPowerShellZip {
     param([string]$Destination, [switch]$DryRun, [switch]$AddToPath)
 
@@ -88,7 +93,7 @@ function Install-DotfilesPowerShellZip {
             $backup = "$destinationPath.previous.$([guid]::NewGuid().ToString('N'))"
             Move-Item -LiteralPath $destinationPath -Destination $backup
         }
-        try { [IO.Directory]::Move($staged, $destinationPath) }
+        try { Move-DotfilesStagedPowerShellZip -Source $staged -Destination $destinationPath }
         catch {
             if ($backup -and -not (Test-Path -LiteralPath $destinationPath)) { Move-Item -LiteralPath $backup -Destination $destinationPath }
             throw
