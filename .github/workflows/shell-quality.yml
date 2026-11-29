@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_zip_integration:
+        description: Exercise the official PowerShell ZIP install and update on a disposable Windows runner
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -261,6 +266,11 @@ jobs:
       - name: Parse and smoke-test from Windows PowerShell 5.1
         shell: powershell
         run: ./tests/windows-smoke.ps1
+
+      - name: Install and update PowerShell ZIP in a temporary directory
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.windows_zip_integration == 'true'
+        shell: powershell
+        run: ./tests/windows-powershell-zip-integration.ps1
 
   full-install:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.full_install == 'true'
