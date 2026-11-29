@@ -5,6 +5,16 @@ $script:NvmPackageId = 'AuthorSoftware.NVMWindows'
 $script:NvmVersion = '2.0.1'
 $script:StandaloneNodeIds = @('OpenJS.NodeJS.LTS', 'OpenJS.NodeJS')
 
+function Get-DotfilesNvmInstallRoot {
+    param([Parameter(Mandatory = $true)][string]$NvmExecutable)
+    $output = (& $NvmExecutable config get root --json 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $output) { throw 'Cannot read the NVM Node installation root.' }
+    try { $config = $output | ConvertFrom-Json -ErrorAction Stop } catch { throw 'Cannot parse the NVM Node installation root.' }
+    $property = $config.PSObject.Properties['root']
+    if (-not $property -or [string]::IsNullOrWhiteSpace([string]$property.Value) -or -not [IO.Path]::IsPathRooted([string]$property.Value)) { throw 'NVM returned an invalid Node installation root.' }
+    return [IO.Path]::GetFullPath([string]$property.Value).TrimEnd('\')
+}
+
 function Get-DotfilesNvmExecutables {
     $candidates = @()
     if ($env:LOCALAPPDATA) {
@@ -58,10 +68,12 @@ function Get-DotfilesNodeState {
     $standalonePaths = @()
     $otherPaths = @()
     $nvmRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Author Software\nvm' } else { '' }
+    $installRoot = if ($nvmV2) { Get-DotfilesNvmInstallRoot -NvmExecutable $nvmV2.Path } else { '' }
     foreach ($path in @($paths | Select-Object -Unique)) {
         if ($nvmRoot -and $path.StartsWith(($nvmRoot.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
             continue
         }
+        if ($installRoot -and $path.StartsWith(($installRoot.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
         $isOfficial = $false
         foreach ($directory in $officialDirs) {
             if ($path.Equals((Join-Path $directory 'node.exe'), [StringComparison]::OrdinalIgnoreCase)) {
@@ -147,14 +159,26 @@ function Save-DotfilesNodeInventory {
     return $file
 }
 
+function Test-DotfilesNvmNodeVersion {
+    param([Parameter(Mandatory = $true)][string]$NvmExecutable, [Parameter(Mandatory = $true)][string]$Version)
+    $installRoot = Get-DotfilesNvmInstallRoot -NvmExecutable $NvmExecutable
+    try {
+        $node = Join-Path $installRoot "v$Version\node.exe"
+        if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { return $false }
+        $actual = @(& $node --version 2>$null)
+        return ($LASTEXITCODE -eq 0 -and $actual.Count -eq 1 -and $actual[0].Trim() -eq "v$Version")
+    } catch { return $false }
+}
+
 function Test-DotfilesNvmDefault {
     param([Parameter(Mandatory = $true)][string]$NvmExecutable)
     try {
         $default = (& $NvmExecutable default 2>$null | Out-String).Trim()
-        return ($LASTEXITCODE -eq 0 -and $default -match '(?m)^\s*Default\s*:\s*v?\d+\.\d+\.\d+\s*$')
     } catch {
         return $false
     }
+    if ($LASTEXITCODE -ne 0 -or $default -notmatch '(?m)^\s*Default\s*:\s*v?(\d+\.\d+\.\d+)\s*$') { return $false }
+    return Test-DotfilesNvmNodeVersion -NvmExecutable $NvmExecutable -Version $Matches[1]
 }
 
 function Assert-DotfilesNpmInventory {
@@ -261,7 +285,7 @@ function Invoke-DotfilesNvmBootstrap {
             # any standalone installation still present after the NVM installer.
             $versionText = (& $nvmExe default 2>$null | Out-String)
             if ($versionText -notmatch '(?m)^\s*Default\s*:\s*v?(\d+\.\d+\.\d+)\s*$') { throw 'Cannot identify the adopted Node version.' }
-            $adoptedDir = Join-Path (Split-Path -Parent $nvmExe) ("installs\v" + $Matches[1])
+            $adoptedDir = Join-Path (Get-DotfilesNvmInstallRoot -NvmExecutable $nvmExe) ("v" + $Matches[1])
             $adoptedNode = Join-Path $adoptedDir 'node.exe'
             $adoptedNpm = Join-Path $adoptedDir 'node_modules\npm\bin\npm-cli.js'
             if (-not (Test-Path -LiteralPath $adoptedNode) -or -not (Test-Path -LiteralPath $adoptedNpm)) { throw 'Adopted Node or npm is missing.' }

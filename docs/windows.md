@@ -181,6 +181,8 @@ An approved migration saves an npm inventory and invokes the community NVM insta
 
 The inventory contains package names and versions, not a backup of their files. Migration stops if npm is unavailable, reports an error, or returns a package without a version. The adopted Node version remains the default so its global modules remain available; additional Node versions manage their own global modules.
 
+For an existing NVM installation, the bootstrap verifies that the configured default points to a working Node executable reporting the expected version. If NVM still reports an installed default that cannot be verified, the bootstrap stops rather than replacing it silently. Inspect `nvm default` and `nvm list`, then select an installed version with `nvm use <version>` or reinstall the intended version before retrying.
+
 If WinGet cannot remove the old runtime, the installer reports an incomplete migration, returns a failure, and leaves the state for manual repair rather than deleting files. Explicit noninteractive migration also fails instead of silently skipping when unsupported Node/NVM installations are detected. The earlier executable may continue to shadow NVM on PATH. Close and reopen PowerShell, then verify:
 
 ```powershell
