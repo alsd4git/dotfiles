@@ -202,6 +202,41 @@ function Install-DotfilesNodeLts {
     }
 }
 
+function Get-DotfilesNvmUserPathPlan {
+    param([string]$NvmExecutable, [AllowEmptyString()][string]$UserPath, [AllowEmptyString()][string]$MachinePath)
+    $nvmDirectory = Split-Path -Parent $NvmExecutable
+    $nodeDirectory = Join-Path $nvmDirectory '.nodejs'
+    if (-not (Test-Path -LiteralPath (Join-Path $nodeDirectory 'node.exe') -PathType Leaf)) {
+        throw 'The NVM .nodejs entry point is missing; inspect NVM before changing PATH.'
+    }
+    foreach ($entry in @($MachinePath -split ';')) {
+        if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+        $directory = [Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"')).TrimEnd('\')
+        try { $candidate = Join-Path $directory 'node.exe' } catch { continue }
+        if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and -not $candidate.StartsWith(($nvmDirectory.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Another Node executable takes precedence on the machine PATH: $candidate"
+        }
+    }
+    $entries = @($UserPath -split ';' | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') })
+    $missing = @()
+    foreach ($required in @($nodeDirectory, $nvmDirectory)) {
+        if (-not @($entries | Where-Object { $_.Equals($required.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) }).Count) { $missing += $required }
+    }
+    if ($missing.Count -eq 0) { return $UserPath }
+    return (($missing + @($UserPath | Where-Object { $_ })) -join ';')
+}
+
+function Ensure-DotfilesNvmUserPath {
+    param([string]$NvmExecutable, [switch]$DryRun)
+    $current = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $updated = Get-DotfilesNvmUserPathPlan -NvmExecutable $NvmExecutable -UserPath ([string]$current) -MachinePath ([string]$machine)
+    if ($updated -eq [string]$current) { return }
+    if ($DryRun) { Write-Host '  Would add NVM entry points to the user PATH.'; return }
+    [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
+    Write-Host '  Added NVM entry points to the user PATH.'
+}
+
 function Invoke-DotfilesNvmBootstrap {
     param([switch]$DryRun, [switch]$NonInteractive, [switch]$ExplicitMigration)
 
@@ -225,6 +260,7 @@ function Invoke-DotfilesNvmBootstrap {
         }
         'Existing' {
             if (Test-DotfilesNvmDefault -NvmExecutable $state.NvmExecutable) {
+                Ensure-DotfilesNvmUserPath -NvmExecutable $state.NvmExecutable -DryRun:$DryRun
                 Write-Host '  NVM v2 already installed; keeping its current Node.js version unchanged.'
                 return
             }
@@ -234,6 +270,7 @@ function Invoke-DotfilesNvmBootstrap {
             if (@($installed | Where-Object { $_ -and $_.default }).Count -gt 0) { throw 'NVM reports a default that could not be verified; leaving it unchanged.' }
             if ($DryRun) { Write-Host '  Would install and activate Node.js LTS for existing NVM without a default.'; return }
             Install-DotfilesNodeLts -NvmExecutable $state.NvmExecutable
+            Ensure-DotfilesNvmUserPath -NvmExecutable $state.NvmExecutable
             return
         }
         'Prompt' {
@@ -303,8 +340,10 @@ function Invoke-DotfilesNvmBootstrap {
             }
             $left = @($state.StandalonePaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
             if ($left.Count -gt 0) { throw "Old node.exe still exists at $($left -join ', '); resolve this conflict before using NVM." }
+            Ensure-DotfilesNvmUserPath -NvmExecutable $nvmExe
             Write-Host '  Migration complete. The adopted Node version and saved npm globals were verified.'
         } else {
+            Ensure-DotfilesNvmUserPath -NvmExecutable $nvmExe
             Write-Host '  NVM and Node.js LTS installed.'
         }
         Write-Host '  Restart PowerShell, then run: nvm default; where.exe node; node -v; npm -v'
