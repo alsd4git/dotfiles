@@ -48,11 +48,19 @@ if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exist
 # Reconstruct the persisted Windows environment and verify a genuinely new shell.
 $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+Write-Host "Relevant machine PATH entries: $(($machinePath -split ';' | Where-Object { $_ -match 'node|nvm|WindowsApps' }) -join ';')"
+Write-Host "Relevant user PATH entries: $(($userPath -split ';' | Where-Object { $_ -match 'node|nvm|WindowsApps' }) -join ';')"
+Get-ChildItem -LiteralPath (Split-Path -Parent $nvm) -Force | Select-Object Name, Attributes | Format-Table | Out-Host
+foreach ($directory in @('.shim', '.nodejs')) {
+    $path = Join-Path (Split-Path -Parent $nvm) $directory
+    if (Test-Path -LiteralPath $path) { Get-ChildItem -LiteralPath $path -Force | Select-Object Name, Attributes | Format-Table | Out-Host }
+}
 $env:PATH = @($machinePath, $userPath) -join ';'
 $newShell = @'
 $ErrorActionPreference = 'Stop'
 $paths = @(where.exe node)
-if ($LASTEXITCODE -ne 0 -or $paths.Count -lt 1 -or $paths[0] -notmatch '[\\/]Author Software[\\/]nvm[\\/]') { throw 'A non-NVM Node is first on the persisted PATH.' }
+if ($LASTEXITCODE -ne 0 -or $paths.Count -lt 1) { throw 'Node is absent from the persisted PATH.' }
+if ($paths[0] -notmatch '[\\/]Author Software[\\/]nvm[\\/]') { throw "A non-NVM Node is first on the persisted PATH: $($paths[0])" }
 if ((node --version) -ne 'v26.13.1' -or $LASTEXITCODE -ne 0) { throw 'Node did not resolve to the adopted version.' }
 & npm --version
 if ($LASTEXITCODE -ne 0) { throw 'npm failed in the new shell.' }
