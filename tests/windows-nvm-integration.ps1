@@ -43,4 +43,23 @@ $inventory = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json | Out-String) | 
 if ($LASTEXITCODE -ne 0 -or $inventory.dependencies.'is-number'.version -ne '7.0.0') { throw 'The global package fixture was not preserved.' }
 $saved = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
 if ($saved.Count -ne 1 -or @((Get-Content -LiteralPath $saved[0].FullName -Raw | ConvertFrom-Json).GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'The npm inventory was not preserved.' }
+if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exists at the former installation path.' }
+
+# Reconstruct the persisted Windows environment and verify a genuinely new shell.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$env:PATH = @($machinePath, $userPath) -join ';'
+$newShell = @'
+$ErrorActionPreference = 'Stop'
+$paths = @(where.exe node)
+if ($LASTEXITCODE -ne 0 -or $paths.Count -lt 1 -or $paths[0] -notmatch '[\\/]Author Software[\\/]nvm[\\/]') { throw 'A non-NVM Node is first on the persisted PATH.' }
+if ((node --version) -ne 'v26.13.1' -or $LASTEXITCODE -ne 0) { throw 'Node did not resolve to the adopted version.' }
+& npm --version
+if ($LASTEXITCODE -ne 0) { throw 'npm failed in the new shell.' }
+& npx --version
+if ($LASTEXITCODE -ne 0) { throw 'npx failed in the new shell.' }
+'@
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($newShell))
+& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded
+if ($LASTEXITCODE -ne 0) { throw 'Persisted PATH or Node tools failed in a new shell.' }
 Write-Host 'Windows standalone Node to NVM migration and global package verification passed.'
