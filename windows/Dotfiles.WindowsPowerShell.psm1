@@ -3,7 +3,7 @@
 Set-StrictMode -Version Latest
 
 $script:PwshPackageId = 'Microsoft.PowerShell'
-$script:PwshMsiVersion = '7.6.9.0'
+$script:PwshMsiVersion = '7.6.10.0'
 
 function Get-DotfilesPwshMsiPath {
     $programFiles = [Environment]::GetEnvironmentVariable('ProgramW6432')
@@ -136,15 +136,15 @@ function Assert-DotfilesNoRunningPackagedPwsh {
     }
 
     try {
-        $packaged = @(
-            Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe'" -ErrorAction Stop |
-                Where-Object { $_.ExecutablePath -match '[\\/]WindowsApps[\\/]' }
-        )
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'pwsh.exe'" -ErrorAction Stop)
     } catch {
         throw 'Cannot inspect running PowerShell processes. MSIX was not removed.'
     }
 
-    if ($packaged.Count -gt 0) {
+    if (@($processes | Where-Object { [string]::IsNullOrWhiteSpace($_.ExecutablePath) }).Count -gt 0) {
+        throw 'Cannot determine the executable path of every running pwsh.exe. MSIX was not removed.'
+    }
+    if (@($processes | Where-Object { $_.ExecutablePath -match '[\\/]WindowsApps[\\/]Microsoft\.PowerShell_[^\\/]+[\\/]pwsh\.exe$' }).Count -gt 0) {
         throw 'Another packaged pwsh.exe process is still running. Close Store/MSIX PowerShell windows and retry the migration.'
     }
 }
