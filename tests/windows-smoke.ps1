@@ -15,6 +15,7 @@ $sources = @(
     'tests/windows-powershell-zip-integration.ps1'
     'windows/Dotfiles.WindowsNode.psm1'
     'tests/windows-node-tests.ps1'
+    'tests/windows-nvm-integration.ps1'
     'scripts/import-ssh-keys.ps1'
     'tests/windows-ssh-key-tests.ps1'
     'windows/start-menu-shortcuts.ps1'
