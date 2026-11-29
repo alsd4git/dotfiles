@@ -1,0 +1,73 @@
+[CmdletBinding()]
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DOTFILES_DISPOSABLE_WINDOWS -ne '1' -or -not $env:RUNNER_TEMP) {
+    throw 'This integration test requires a disposable GitHub-hosted Windows runner.'
+}
+
+$winget = (Get-Command winget.exe -ErrorAction Stop).Source
+$nodeDirectory = Join-Path $env:ProgramFiles 'nodejs'
+$env:PATH = @((Join-Path $env:WINDIR 'System32'), $env:WINDIR, (Split-Path -Parent $winget), $nodeDirectory) -join ';'
+
+& $winget install --id OpenJS.NodeJS.LTS --exact --source winget --version 26.13.1 --silent --accept-package-agreements --accept-source-agreements
+if ($LASTEXITCODE -ne 0) { throw "Standalone Node installation failed: $LASTEXITCODE" }
+$standaloneNode = Join-Path $nodeDirectory 'node.exe'
+$standaloneNpm = Join-Path $nodeDirectory 'npm.cmd'
+if (-not (Test-Path -LiteralPath $standaloneNode) -or -not (Test-Path -LiteralPath $standaloneNpm)) { throw 'Standalone Node or npm was not installed in the expected path.' }
+$version = @(& $standaloneNode --version)
+if ($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -ne 'v26.13.1') { throw 'Unexpected standalone Node version.' }
+& $standaloneNpm install --global is-number@7.0.0
+if ($LASTEXITCODE -ne 0) { throw 'Failed to install the global package fixture.' }
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+$state = Get-DotfilesNodeState
+if ((Get-DotfilesNodePlan -State $state) -ne 'Prompt') { throw 'Standalone Node was not detected as a migration requiring consent.' }
+Invoke-DotfilesNvmBootstrap -DryRun -ExplicitMigration
+Invoke-DotfilesNvmBootstrap -NonInteractive
+if (-not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'Dry-run or noninteractive mode changed the installation.' }
+
+Invoke-DotfilesNvmBootstrap -ExplicitMigration
+$nvm = Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'
+if (-not (Test-Path -LiteralPath $nvm)) { throw 'NVM was not installed.' }
+$module = Get-Module Dotfiles.WindowsNode
+$valid = & $module { param($exe) Test-DotfilesNvmDefault -NvmExecutable $exe } $nvm
+if (-not $valid) { throw 'The adopted NVM default is not usable.' }
+$root = & $module { param($exe) Get-DotfilesNvmInstallRoot -NvmExecutable $exe } $nvm
+$adoptedNode = Join-Path $root 'v26.13.1\node.exe'
+$adoptedNpm = Join-Path $root 'v26.13.1\node_modules\npm\bin\npm-cli.js'
+$inventory = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json | Out-String) | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $inventory.dependencies.'is-number'.version -ne '7.0.0') { throw 'The global package fixture was not preserved.' }
+$saved = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
+if ($saved.Count -ne 1 -or @((Get-Content -LiteralPath $saved[0].FullName -Raw | ConvertFrom-Json).GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'The npm inventory was not preserved.' }
+if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exists at the former installation path.' }
+
+# Reconstruct the persisted Windows environment and verify a genuinely new shell.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+Write-Host "Relevant machine PATH entries: $(($machinePath -split ';' | Where-Object { $_ -match 'node|nvm|WindowsApps' }) -join ';')"
+Write-Host "Relevant user PATH entries: $(($userPath -split ';' | Where-Object { $_ -match 'node|nvm|WindowsApps' }) -join ';')"
+Get-ChildItem -LiteralPath (Split-Path -Parent $nvm) -Force | Select-Object Name, Attributes | Format-Table | Out-Host
+foreach ($directory in @('.shim', '.nodejs')) {
+    $path = Join-Path (Split-Path -Parent $nvm) $directory
+    if (Test-Path -LiteralPath $path) { Get-ChildItem -LiteralPath $path -Force | Select-Object Name, Attributes | Format-Table | Out-Host }
+}
+$env:PATH = @($machinePath, $userPath) -join ';'
+$newShell = @'
+$ErrorActionPreference = 'Stop'
+$paths = @(where.exe node)
+if ($LASTEXITCODE -ne 0 -or $paths.Count -lt 1) { throw 'Node is absent from the persisted PATH.' }
+if ($paths[0] -notmatch '[\\/]Author Software[\\/]nvm[\\/]') { throw "A non-NVM Node is first on the persisted PATH: $($paths[0])" }
+if ((node --version) -ne 'v26.13.1' -or $LASTEXITCODE -ne 0) { throw 'Node did not resolve to the adopted version.' }
+& npm --version
+if ($LASTEXITCODE -ne 0) { throw 'npm failed in the new shell.' }
+& npx --version
+if ($LASTEXITCODE -ne 0) { throw 'npx failed in the new shell.' }
+'@
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($newShell))
+& (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded
+if ($LASTEXITCODE -ne 0) { throw 'Persisted PATH or Node tools failed in a new shell.' }
+Write-Host 'Windows standalone Node to NVM migration and global package verification passed.'

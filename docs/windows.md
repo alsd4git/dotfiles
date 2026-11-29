@@ -185,6 +185,8 @@ The inventory contains package names and versions, not a backup of their files. 
 
 For an existing NVM installation, the bootstrap verifies that the configured default points to a working Node executable reporting the expected version. If NVM still reports an installed default that cannot be verified, the bootstrap stops rather than replacing it silently. Inspect `nvm default` and `nvm list`, then select an installed version with `nvm use <version>` or reinstall the intended version before retrying.
 
+After installation or migration, the bootstrap ensures NVM and its `.nodejs` entry point are present in the user PATH. If another Node executable takes precedence through the machine PATH, it stops and reports the conflict instead of changing the machine PATH. Start a new shell after a PATH change.
+
 If WinGet cannot remove the old runtime, the installer reports an incomplete migration, returns a failure, and leaves the state for manual repair rather than deleting files. Explicit noninteractive migration also fails instead of silently skipping when unsupported Node/NVM installations are detected. The earlier executable may continue to shadow NVM on PATH. Close and reopen PowerShell, then verify:
 
 ```powershell

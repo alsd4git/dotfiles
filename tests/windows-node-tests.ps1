@@ -99,6 +99,8 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     }
     function script:Test-DotfilesNvmDefault { param($NvmExecutable) return $script:testDefault }
     function script:Install-DotfilesNodeLts { param($NvmExecutable) $script:testInstallCount++ }
+    $script:testPathCalls = 0
+    function script:Ensure-DotfilesNvmUserPath { param($NvmExecutable, [switch]$DryRun) $script:testPathCalls++ }
     $script:installedOutput = '[]'
     function script:dotfilesFakeNvm { $global:LASTEXITCODE = 0; return $script:installedOutput }
     Invoke-DotfilesNvmBootstrap
@@ -107,7 +109,7 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     Invoke-DotfilesNvmBootstrap -DryRun
     if ($script:testInstallCount -ne 0) { throw 'Dry-run must not install Node.' }
     Invoke-DotfilesNvmBootstrap
-    if ($script:testInstallCount -ne 1) { throw 'NVM without a default must install Node LTS.' }
+    if ($script:testInstallCount -ne 1 -or $script:testPathCalls -ne 2) { throw 'NVM without a default must install Node LTS and ensure its PATH.' }
     $script:installedOutput = '[{"default":true}]'
     $failed = $false
     try { Invoke-DotfilesNvmBootstrap } catch { $failed = $true }
@@ -125,6 +127,32 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     if ($script:inventoryCalls -ne 0 -or $script:testInstallCount -ne 1) { throw 'Dry run, noninteractive mode, and refusal must not start a migration.' }
 }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+
+$pathRoot = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-nvm-path-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $pathRoot | Out-Null
+$pathRoot = (Resolve-Path -LiteralPath $pathRoot).Path
+$pathPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\dotfiles-nvm-path-'
+if (-not $pathRoot.StartsWith($pathPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected PATH test directory.' }
+try {
+    $nvmDir = Join-Path $pathRoot 'nvm'
+    $nodeDir = Join-Path $nvmDir '.nodejs'
+    New-Item -ItemType Directory -Path $nodeDir -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $nodeDir 'node.exe') -Value 'fixture'
+    $nvmExe = Join-Path $nvmDir 'nvm.exe'
+    $nodeModule = Get-Module Dotfiles.WindowsNode
+    $planned = & $nodeModule { param($exe, $user, $machine) Get-DotfilesNvmUserPathPlan -NvmExecutable $exe -UserPath $user -MachinePath $machine } $nvmExe 'C:\Other;C:\Tools' ''
+    if ($planned -ne "$nodeDir;$nvmDir;C:\Other;C:\Tools") { throw 'NVM PATH entries were not added in the expected order.' }
+    $again = & $nodeModule { param($exe, $user) Get-DotfilesNvmUserPathPlan -NvmExecutable $exe -UserPath $user -MachinePath '' } $nvmExe $planned
+    if ($again -ne $planned) { throw 'NVM PATH planning is not idempotent.' }
+    $other = Join-Path $pathRoot 'other'
+    New-Item -ItemType Directory -Path $other | Out-Null
+    Set-Content -LiteralPath (Join-Path $other 'node.exe') -Value 'fixture'
+    $failed = $false
+    try { & $nodeModule { param($exe, $machine) Get-DotfilesNvmUserPathPlan -NvmExecutable $exe -UserPath '' -MachinePath $machine } $nvmExe $other } catch { $failed = $true }
+    if (-not $failed) { throw 'A conflicting machine PATH executable must be rejected.' }
+} finally {
+    if ((Test-Path -LiteralPath $pathRoot) -and (Resolve-Path -LiteralPath $pathRoot).Path.StartsWith($pathPrefix, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $pathRoot -Recurse -Force }
+}
 
 # Use a disposable npm command and profile directory; never inspect real globals.
 $inventoryRoot = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-node-inventory-" + [guid]::NewGuid())
