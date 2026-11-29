@@ -52,6 +52,29 @@ try {
     if ($backups.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'pwsh.exe'))) { throw 'Update did not preserve the previous installation.' }
     $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
     if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'Updated PowerShell failed verification.' }
+
+    # Deny creation inside the disposable test directory, then restore its ACL.
+    @{ Version = '0.0.0'; Source = 'permission fixture' } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    $beforeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $originalAcl = Get-Acl -LiteralPath $root
+    $restrictedAcl = Get-Acl -LiteralPath $root
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, 'CreateFiles,CreateDirectories', 'None', 'None', 'Deny')
+    [void]$restrictedAcl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $root -AclObject $restrictedAcl
+    try {
+        $denied = $false
+        try { [IO.File]::WriteAllText((Join-Path $root 'permission-probe'), 'test') } catch { $denied = $true }
+        if (-not $denied) { throw 'The permission fixture did not deny writes.' }
+        $failed = $false
+        try { Install-DotfilesPowerShellZip -Destination $target } catch { $failed = $true }
+        if (-not $failed) { throw 'An update without write permissions unexpectedly succeeded.' }
+    } finally { Set-Acl -LiteralPath $root -AclObject $originalAcl }
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $beforeHash) { throw 'Permission failure changed the existing executable.' }
+    $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'Permission failure left PowerShell unusable.' }
+    Install-DotfilesPowerShellZip -Destination $target
+    Write-Host 'Windows ZIP permission failure and retry passed.'
     Write-Host 'Windows ZIP installation, idempotence, and update integration passed.'
 } finally {
     if ((Test-Path -LiteralPath $root) -and (Split-Path -Parent (Resolve-Path -LiteralPath $root).Path) -eq $tempRoot -and (Split-Path -Leaf $root) -match '^dotfiles-pwsh-integration-[a-f0-9]{32}$') {
