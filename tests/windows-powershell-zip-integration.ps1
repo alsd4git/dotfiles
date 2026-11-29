@@ -1,0 +1,42 @@
+[CmdletBinding()]
+param()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:DOTFILES_DISPOSABLE_WINDOWS -ne '1' -or -not $env:RUNNER_TEMP) {
+    throw 'This integration test requires a disposable GitHub-hosted Windows runner.'
+}
+$tempRoot = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+$root = Join-Path $tempRoot ('dotfiles-pwsh-integration-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $root | Out-Null
+$root = (Resolve-Path -LiteralPath $root).Path
+if ((Split-Path -Parent $root) -ne $tempRoot -or (Split-Path -Leaf $root) -notmatch '^dotfiles-pwsh-integration-[a-f0-9]{32}$') { throw 'Unexpected test directory.' }
+
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'windows/Install-PowerShellZip.ps1')
+try {
+    $target = Join-Path $root '7'
+    Install-DotfilesPowerShellZip -Destination $target -DryRun
+    if (Test-Path -LiteralPath $target) { throw 'Dry run created an installation.' }
+    Install-DotfilesPowerShellZip -Destination $target
+    $exe = Join-Path $target 'pwsh.exe'
+    $marker = Join-Path $target '.dotfiles-powershell.json'
+    $version = (Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).Version
+    $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'Installed PowerShell failed verification.' }
+
+    Install-DotfilesPowerShellZip -Destination $target
+    if (@(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*').Count -ne 0) { throw 'Idempotent update created a backup.' }
+
+    @{ Version = '0.0.0'; Source = 'integration fixture' } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    Install-DotfilesPowerShellZip -Destination $target
+    $backups = @(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*')
+    if ($backups.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'pwsh.exe'))) { throw 'Update did not preserve the previous installation.' }
+    $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'Updated PowerShell failed verification.' }
+    Write-Host 'Windows ZIP installation, idempotence, and update integration passed.'
+} finally {
+    if ((Test-Path -LiteralPath $root) -and (Split-Path -Parent (Resolve-Path -LiteralPath $root).Path) -eq $tempRoot -and (Split-Path -Leaf $root) -match '^dotfiles-pwsh-integration-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+}
