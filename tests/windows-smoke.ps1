@@ -10,6 +10,9 @@ $sources = @(
     'windows/profile.ps1'
     'windows/Dotfiles.WindowsPackages.psm1'
     'windows/Dotfiles.WindowsPowerShell.psm1'
+    'windows/Dotfiles.WindowsPowerShellZip.psm1'
+    'windows/Install-PowerShellZip.ps1'
+    'tests/windows-powershell-zip-tests.ps1'
     'windows/Install-PowerShellMsi.ps1'
     'tests/windows-powershell-msi-tests.ps1'
     'windows/Dotfiles.WindowsNode.psm1'
@@ -76,6 +79,7 @@ if ($env:OS -ne 'Windows_NT') {
     return
 }
 
+& (Join-Path $repoRoot 'tests/windows-powershell-zip-tests.ps1')
 & (Join-Path $repoRoot 'tests/windows-ssh-key-tests.ps1')
 
 # PowerShell's $HOME and Windows profile paths do not follow $env:HOME.
