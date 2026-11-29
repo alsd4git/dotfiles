@@ -9,13 +9,10 @@ $sources = @(
     'install.ps1'
     'windows/profile.ps1'
     'windows/Dotfiles.WindowsPackages.psm1'
-    'windows/Dotfiles.WindowsPowerShell.psm1'
     'windows/Dotfiles.WindowsPowerShellZip.psm1'
     'windows/Install-PowerShellZip.ps1'
     'tests/windows-powershell-zip-tests.ps1'
     'tests/windows-powershell-zip-integration.ps1'
-    'windows/Install-PowerShellMsi.ps1'
-    'tests/windows-powershell-msi-tests.ps1'
     'windows/Dotfiles.WindowsNode.psm1'
     'tests/windows-node-tests.ps1'
     'scripts/import-ssh-keys.ps1'
@@ -57,7 +54,6 @@ foreach ($commandName in @('rld', 'npmupg')) {
 
 Import-PowerShellDataFile -Path (Join-Path $repoRoot 'windows/packages.psd1') | Out-Null
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
-& (Join-Path $repoRoot 'tests/windows-powershell-msi-tests.ps1')
 
 $coreManifest = Import-PowerShellDataFile -Path (Join-Path $repoRoot 'windows/packages.psd1')
 if (@($coreManifest.Winget) -notcontains 'Microsoft.PowerShell') {
