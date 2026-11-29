@@ -30,6 +30,17 @@ try {
         Set-Content -LiteralPath (Join-Path $fixture '.dotfiles-powershell.json') -Value '{}'
         if (-not (Test-DotfilesPowerShellZipPresent)) { throw 'Managed ZIP was not detected.' }
     } finally { $env:LOCALAPPDATA = $previousLocalAppData }
+    $previousNative = $env:ProgramW6432
+    $previousProgramFiles = $env:ProgramFiles
+    try {
+        $env:ProgramW6432 = Join-Path $root 'native'
+        $env:ProgramFiles = Join-Path $root 'x86'
+        $nativePwsh = Join-Path $env:ProgramW6432 'PowerShell\7\pwsh.exe'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $nativePwsh) -Force | Out-Null
+        Set-Content -LiteralPath $nativePwsh -Value 'fixture'
+        $module = Get-Module Dotfiles.WindowsPowerShellZip
+        if (-not (& $module { Test-DotfilesLegacyPowerShellPresent })) { throw 'Native 64-bit MSI was not detected from a 32-bit environment.' }
+    } finally { $env:ProgramW6432 = $previousNative; $env:ProgramFiles = $previousProgramFiles }
     $target = Join-Path $root 'new\7'
     Install-DotfilesPowerShellZip -Destination $target -DryRun
     if (Test-Path -LiteralPath (Split-Path -Parent $target)) { throw 'Dry run created files.' }
