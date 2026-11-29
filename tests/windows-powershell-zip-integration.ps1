@@ -29,7 +29,24 @@ try {
     if (@(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*').Count -ne 0) { throw 'Idempotent update created a backup.' }
 
     @{ Version = '0.0.0'; Source = 'integration fixture' } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
-    Install-DotfilesPowerShellZip -Destination $target
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 180'))
+    $running = Start-Process -FilePath $exe -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -WindowStyle Hidden -PassThru
+    try {
+        Start-Sleep -Seconds 2
+        if ($running.HasExited) { throw 'The test PowerShell process exited prematurely.' }
+        $updated = $false
+        try { Install-DotfilesPowerShellZip -Destination $target; $updated = $true }
+        catch { Write-Host "Update failed while a process was active; verifying recovery: $($_.Exception.Message)" }
+    } finally {
+        if (-not $running.HasExited) { Stop-Process -InputObject $running -Force }
+        $running.WaitForExit()
+        $running.Dispose()
+    }
+    if (-not $updated) {
+        $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')
+        if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -ne $version) { throw 'A failed update did not leave the prior installation usable.' }
+        Install-DotfilesPowerShellZip -Destination $target
+    }
     $backups = @(Get-ChildItem -LiteralPath $root -Directory -Filter '7.previous.*')
     if ($backups.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'pwsh.exe'))) { throw 'Update did not preserve the previous installation.' }
     $output = @(& $exe -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()')

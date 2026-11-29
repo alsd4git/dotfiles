@@ -167,7 +167,7 @@ The command installs the latest stable release. It does not update automatically
 
 The ZIP directory is added to the user PATH. Windows places machine PATH entries before user entries, so an existing MSI may still win when resolving `pwsh`; check `where.exe pwsh` in a fresh terminal or SSH session and use the full ZIP path if needed. The installer does not change `sshd`, `DefaultShell`, machine PATH or existing PowerShell packages. See [Microsoft's installation guide](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows).
 
-For a real installation and update test on a disposable GitHub-hosted Windows runner, start the `Shell Quality` workflow with `windows_zip_integration=true`. This opt-in test downloads the official release and writes only to the runner's temporary directory.
+For a real installation and update test, including an update while PowerShell is running, start the `Shell Quality` workflow with `windows_zip_integration=true` on a disposable GitHub-hosted Windows runner. This opt-in test downloads the official release and writes only to the runner's temporary directory.
 
 ### Node.js: NVM for Windows v2
 
