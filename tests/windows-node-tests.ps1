@@ -164,10 +164,14 @@ try {
     $fakeNpm = Join-Path $inventoryRoot 'npm.cmd'
     $state = [pscustomobject]@{ StandalonePaths = @($fakeNode); StandaloneIds = @('OpenJS.NodeJS.LTS') }
     $nodeModule = Get-Module Dotfiles.WindowsNode
+    & $nodeModule {
+        function script:Get-DotfilesStandaloneNodeInfo { param($State, $NpmPath) [pscustomobject]@{ Path = $State.StandalonePaths[0]; Version = '26.13.1' } }
+    }
     Set-Content -LiteralPath $fakeNpm -Value '@echo {"dependencies":{"example":{"version":"1.2.3"}}}'
     $savedPath = & $nodeModule { param($testState) Save-DotfilesNodeInventory -State $testState } $state
     $inventory = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
     if (@($inventory.GlobalPackages) -notcontains 'example@1.2.3') { throw 'Expected npm package inventory.' }
+    if ($inventory.NodeVersion -ne '26.13.1' -or $inventory.NodeExecutable -ne $fakeNode) { throw 'Expected standalone Node recovery details.' }
     Set-Content -LiteralPath $fakeNpm -Value @('@echo {"dependencies":{}}', '@exit /b 1')
     $failed = $false
     try { & $nodeModule { param($testState) Save-DotfilesNodeInventory -State $testState } $state } catch { $failed = $true }

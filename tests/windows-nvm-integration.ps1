@@ -30,6 +30,37 @@ Invoke-DotfilesNvmBootstrap -DryRun -ExplicitMigration
 Invoke-DotfilesNvmBootstrap -NonInteractive
 if (-not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'Dry-run or noninteractive mode changed the installation.' }
 
+$module = Get-Module Dotfiles.WindowsNode
+& $module {
+    $script:injectedInventoryFailureCount = 0
+    function script:Save-DotfilesNodeInventory { param($State) $script:injectedInventoryFailureCount++; throw 'Simulated inventory failure.' }
+}
+$failed = $false
+try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
+$injected = & $module { $script:injectedInventoryFailureCount }
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+if (-not $failed -or $injected -ne 1 -or -not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) {
+    throw 'Inventory failure did not stop before NVM installation.'
+}
+
+$module = Get-Module Dotfiles.WindowsNode
+& $module {
+    $script:injectedVerificationFailureCount = 0
+    function script:Assert-DotfilesNpmInventory { param($Saved, $Adopted) $script:injectedVerificationFailureCount++; throw 'Simulated adopted inventory verification failure.' }
+}
+$failed = $false
+try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
+$injected = & $module { $script:injectedVerificationFailureCount }
+if (-not $failed -or $injected -ne 1) { throw 'Expected the post-adoption verification failure.' }
+$initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
+if ($initialInventories.Count -ne 1) { throw 'Recovery inventory was not saved before the failure.' }
+$initialInventory = Get-Content -LiteralPath $initialInventories[0].FullName -Raw | ConvertFrom-Json
+if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'Recovery inventory is incomplete.' }
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+
+# Retry from the actual state left by the installer. Community adoption may
+# already have removed standalone Node before our verification failed.
 Invoke-DotfilesNvmBootstrap -ExplicitMigration
 $nvm = Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'
 if (-not (Test-Path -LiteralPath $nvm)) { throw 'NVM was not installed.' }
@@ -41,8 +72,7 @@ $adoptedNode = Join-Path $root 'v26.13.1\node.exe'
 $adoptedNpm = Join-Path $root 'v26.13.1\node_modules\npm\bin\npm-cli.js'
 $inventory = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json | Out-String) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $inventory.dependencies.'is-number'.version -ne '7.0.0') { throw 'The global package fixture was not preserved.' }
-$saved = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
-if ($saved.Count -ne 1 -or @((Get-Content -LiteralPath $saved[0].FullName -Raw | ConvertFrom-Json).GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'The npm inventory was not preserved.' }
+if (-not (Test-Path -LiteralPath $initialInventories[0].FullName)) { throw 'The original recovery inventory was not preserved.' }
 if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exists at the former installation path.' }
 
 # Reconstruct the persisted Windows environment and verify a genuinely new shell.
