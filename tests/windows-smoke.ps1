@@ -13,6 +13,7 @@ $sources = @(
     'windows/Install-PowerShellZip.ps1'
     'tests/windows-powershell-zip-tests.ps1'
     'tests/windows-powershell-zip-integration.ps1'
+    'tests/windows-pwsh-msix-deferred-integration.ps1'
     'windows/Dotfiles.WindowsNode.psm1'
     'tests/windows-node-tests.ps1'
     'tests/windows-nvm-integration.ps1'

@@ -23,6 +23,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_msix_deferred:
+        description: Verify deferred PowerShell MSIX removal on a disposable Windows runner
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -290,6 +295,20 @@ jobs:
       - name: Migrate standalone Node and a global package
         shell: powershell
         run: ./tests/windows-nvm-integration.ps1
+
+  windows-msix-deferred:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.windows_msix_deferred == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DOTFILES_DISPOSABLE_WINDOWS: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check deferred PowerShell MSIX removal
+        shell: powershell
+        run: ./tests/windows-pwsh-msix-deferred-integration.ps1
 
   full-install:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.full_install == 'true'
