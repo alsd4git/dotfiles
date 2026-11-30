@@ -161,6 +161,9 @@ jobs:
           ./macos/defaults.sh --dry-run --restart
           ./macos/dock.sh --dry-run --restart
 
+      - name: Test SSH key import with macOS system Bash and tools
+        run: /usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash ./tests/test-ssh-key-import.sh
+
   smoke-install:
     runs-on: ubuntu-latest
     strategy:

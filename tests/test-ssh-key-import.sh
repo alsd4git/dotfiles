@@ -18,12 +18,21 @@ EOF
 chmod +x "$test_root/bin/curl"
 export PATH="$test_root/bin:$PATH" HOME="$test_root/home" SSH_TEST_RESPONSE="$test_root/key.pub"
 
+permission_mode() {
+    case "$(uname -s)" in
+        Darwin) stat -f '%Lp' "$1" ;;
+        *) stat -c '%a' "$1" ;;
+    esac
+}
+
 bash "$repo_root/scripts/import-ssh-keys.sh" --provider github --username example --dry-run >/dev/null
+test ! -e "$HOME/.ssh"
+printf 'n\n' | bash "$repo_root/scripts/import-ssh-keys.sh" --provider github --username example >/dev/null
 test ! -e "$HOME/.ssh"
 printf 'y\n' | bash "$repo_root/scripts/import-ssh-keys.sh" --provider github --username example >/dev/null
 test "$(wc -l <"$HOME/.ssh/authorized_keys" | tr -d ' ')" = 1
-test "$(stat -c %a "$HOME/.ssh")" = 700
-test "$(stat -c %a "$HOME/.ssh/authorized_keys")" = 600
+test "$(permission_mode "$HOME/.ssh")" = 700
+test "$(permission_mode "$HOME/.ssh/authorized_keys")" = 600
 cp "$HOME/.ssh/authorized_keys" "$test_root/before"
 printf 'y\n' | bash "$repo_root/scripts/import-ssh-keys.sh" --provider gitlab --username example >/dev/null
 cmp -s "$test_root/before" "$HOME/.ssh/authorized_keys"
@@ -47,7 +56,9 @@ printf '# manual comment without newline' >>"$HOME/.ssh/authorized_keys"
 cp "$HOME/.ssh/authorized_keys" "$test_root/before-second"
 export SSH_TEST_RESPONSE="$test_root/second.pub"
 printf 'y\n' | bash "$repo_root/scripts/import-ssh-keys.sh" --provider github --username example >/dev/null
-cmp -s "$test_root/before-second" "$(find "$HOME/.ssh" -maxdepth 1 -name 'authorized_keys.bak.*' -print -quit)"
+backups=("$HOME"/.ssh/authorized_keys.bak.*)
+test "${#backups[@]}" = 1
+cmp -s "$test_root/before-second" "${backups[0]}"
 grep -Fq '# manual comment without newline' "$HOME/.ssh/authorized_keys"
 test "$(ssh-keygen -lf "$HOME/.ssh/authorized_keys" | wc -l | tr -d ' ')" = 2
 if bash "$repo_root/scripts/import-ssh-keys.sh" --provider github --username '../bad' --dry-run >/dev/null 2>&1; then exit 1; fi
