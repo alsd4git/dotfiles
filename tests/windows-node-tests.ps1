@@ -125,6 +125,44 @@ $nodeModule = Get-Module Dotfiles.WindowsNode
     Invoke-DotfilesNvmBootstrap -NonInteractive
     Invoke-DotfilesNvmBootstrap
     if ($script:inventoryCalls -ne 0 -or $script:testInstallCount -ne 1) { throw 'Dry run, noninteractive mode, and refusal must not start a migration.' }
+
+    function script:Get-DotfilesNodeState {
+        [pscustomobject]@{ NvmExecutable = $null; HasLegacyNvm = $false; OtherNodePaths = @(); HasStandaloneNode = $false; StandaloneIds = @(); StandalonePaths = @() }
+    }
+    $script:wingetCalls = 0
+    function script:winget { $script:wingetCalls++; $global:LASTEXITCODE = 42 }
+    $failed = $false
+    try { Invoke-DotfilesNvmBootstrap } catch { $failed = $true }
+    if (-not $failed -or $script:wingetCalls -ne 1 -or $script:testInstallCount -ne 1) { throw 'A failed NVM installer must stop the bootstrap.' }
+}
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+
+$nodeModule = Get-Module Dotfiles.WindowsNode
+& $nodeModule {
+    $script:commands = @()
+    $script:installExit = 1
+    $script:useExit = 0
+    $script:defaultValid = $true
+    function script:dotfilesFakeLts {
+        param($Command)
+        $script:commands += $Command
+        $global:LASTEXITCODE = if ($Command -eq 'install') { $script:installExit } else { $script:useExit }
+    }
+    function script:Test-DotfilesNvmDefault { param($NvmExecutable) return $script:defaultValid }
+    $failed = $false
+    try { Install-DotfilesNodeLts -NvmExecutable 'dotfilesFakeLts' } catch { $failed = $true }
+    if (-not $failed -or ($script:commands -join ',') -ne 'install') { throw 'Failed Node installation must not activate a version.' }
+    $script:installExit = 0
+    $script:useExit = 1
+    $script:commands = @()
+    $failed = $false
+    try { Install-DotfilesNodeLts -NvmExecutable 'dotfilesFakeLts' } catch { $failed = $true }
+    if (-not $failed -or ($script:commands -join ',') -ne 'install,use') { throw 'Failed Node activation must stop the bootstrap.' }
+    $script:useExit = 0
+    $script:defaultValid = $false
+    $failed = $false
+    try { Install-DotfilesNodeLts -NvmExecutable 'dotfilesFakeLts' } catch { $failed = $true }
+    if (-not $failed) { throw 'An unverifiable default after activation must stop the bootstrap.' }
 }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 

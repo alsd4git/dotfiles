@@ -59,6 +59,31 @@ if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPa
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 
+# If the upstream installer left standalone Node in place, exercise a failed
+# explicit uninstall before retrying. Some upstream versions may remove it earlier.
+$stateAfterFailure = Get-DotfilesNodeState
+if ((Get-DotfilesNodePlan -State $stateAfterFailure -ExplicitMigration) -eq 'Migrate' -and (Test-Path -LiteralPath $standaloneNode)) {
+    $module = Get-Module Dotfiles.WindowsNode
+    & $module {
+        $script:injectedUninstallFailureCount = 0
+        function script:winget {
+            if ($args[0] -ne 'uninstall') { throw 'Unexpected winget command during uninstall failure test.' }
+            $script:injectedUninstallFailureCount++
+            $global:LASTEXITCODE = 1
+        }
+    }
+    $failed = $false
+    try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
+    $injected = & $module { $script:injectedUninstallFailureCount }
+    if (-not $failed -or $injected -ne 1 -or -not (Test-Path -LiteralPath $standaloneNode) -or -not (Test-Path -LiteralPath $initialInventories[0].FullName)) {
+        throw 'Uninstall failure did not preserve standalone Node and the original inventory.'
+    }
+    Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
+    Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+} else {
+    Write-Host 'Standalone Node was already removed by upstream adoption; the explicit uninstall failure fixture is not applicable.'
+}
+
 # Retry from the actual state left by the installer. Community adoption may
 # already have removed standalone Node before our verification failed.
 Invoke-DotfilesNvmBootstrap -ExplicitMigration
