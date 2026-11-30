@@ -28,16 +28,20 @@ try {
     $manager = [Activator]::CreateInstance($managerType)
     $option = [Windows.Management.Deployment.RemovalOptions]::DeferRemovalWhenPackagesAreInUse
     $operation = $manager.RemovePackageAsync($packages[0].PackageFullName, $option)
+    $resultType = [Windows.Management.Deployment.DeploymentResult, Windows.Management.Deployment, ContentType=WindowsRuntime]
+    $progressType = [Windows.Management.Deployment.DeploymentProgress, Windows.Management.Deployment, ContentType=WindowsRuntime]
+    $converters = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetGenericArguments().Count -eq 2 -and $_.GetParameters().Count -eq 1 })
+    if ($converters.Count -ne 1) { throw 'Cannot identify the WinRT task converter.' }
+    $task = $converters[0].MakeGenericMethod($resultType, $progressType).Invoke($null, @($operation))
     Start-Sleep -Seconds 5
     if ($child.HasExited) { throw 'Deferred removal interrupted the running MSIX process.' }
-    if ($operation.Status -eq 'Error' -or $operation.Status -eq 'Canceled') { throw "Deferred removal failed: $($operation.ErrorCode)" }
-    Write-Host "MSIX process remained running; removal status: $($operation.Status)."
+    if ($task.IsFaulted -or $task.IsCanceled) { throw "Deferred removal failed: $($task.Exception)" }
+    Write-Host "MSIX process remained running; removal task status: $($task.Status)."
 
     [IO.File]::WriteAllText($signal, 'stop')
     if (-not $child.WaitForExit(60000)) { throw 'The MSIX test process did not exit after the stop signal.' }
-    $deadline = [DateTime]::UtcNow.AddSeconds(120)
-    while ($operation.Status -eq 'Started' -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
-    if ($operation.Status -ne 'Completed') { throw "Deferred removal did not complete: $($operation.Status) $($operation.ErrorCode)" }
+    if (-not $task.Wait(120000)) { throw 'Deferred removal did not complete within two minutes.' }
+    if ($task.IsFaulted -or $task.IsCanceled) { throw "Deferred removal failed: $($task.Exception)" }
     if (@(Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction Stop).Count -ne 0) { throw 'MSIX registration is still present after removal completed.' }
     Write-Host 'Deferred MSIX removal preserved the running process and completed after it exited.'
 } finally {
