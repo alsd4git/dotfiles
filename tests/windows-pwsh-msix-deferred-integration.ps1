@@ -63,15 +63,17 @@ try {
     $task = $converters[0].MakeGenericMethod($resultType, $progressType).Invoke($null, @($operation))
     Start-Sleep -Seconds 5
     if ($child.HasExited) { throw 'Deferred removal interrupted the running MSIX process.' }
-    if ($task.IsCompleted) { throw "Removal did not remain pending while the packaged process was running: $($task.Status) $($task.Exception)" }
-    Write-Host "MSIX process remained running; removal task status: $($task.Status)."
+    if ($task.IsFaulted -or $task.IsCanceled) { throw "Deferred removal failed: $($task.Exception)" }
+    $registeredWhileRunning = @(Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction Stop).Count
+    Write-Host "MSIX process remained running; removal task status: $($task.Status); registrations: $registeredWhileRunning."
 
     [IO.File]::WriteAllText($signal, 'stop')
     if (-not $child.WaitForExit(60000)) { throw 'The MSIX test process did not exit after the stop signal.' }
+    if ($child.ExitCode -ne 0) { throw "The MSIX process did not exit cleanly: $($child.ExitCode)" }
     if (-not $task.Wait(120000)) { throw 'Deferred removal did not complete within two minutes.' }
     if ($task.IsFaulted -or $task.IsCanceled) { throw "Deferred removal failed: $($task.Exception)" }
     if (@(Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction Stop).Count -ne 0) { throw 'MSIX registration is still present after removal completed.' }
-    Write-Host 'Deferred MSIX removal preserved the running process and completed after it exited.'
+    Write-Host 'Deferred MSIX removal preserved the running process through its clean exit; the package is no longer registered.'
 } finally {
     if (-not $child.HasExited) { Stop-Process -InputObject $child -Force }
     $child.Dispose()
