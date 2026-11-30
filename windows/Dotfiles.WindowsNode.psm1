@@ -108,6 +108,20 @@ function Get-DotfilesNodePlan {
     return 'Install'
 }
 
+function Get-DotfilesStandaloneNodeInfo {
+    param([Parameter(Mandatory = $true)][psobject]$State, [Parameter(Mandatory = $true)][string]$NpmPath)
+    $nodePath = Join-Path (Split-Path -Parent $NpmPath) 'node.exe'
+    $matchesStandalone = @($State.StandalonePaths | Where-Object { $_.Equals($nodePath, [StringComparison]::OrdinalIgnoreCase) })
+    if ($matchesStandalone.Count -eq 0 -or -not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
+        throw 'Cannot verify the standalone Node executable corresponding to npm; migration was cancelled.'
+    }
+    $output = @(& $nodePath --version 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0].Trim() -notmatch '^v(\d+\.\d+\.\d+)$') {
+        throw 'Cannot determine the standalone Node version; migration was cancelled.'
+    }
+    return [pscustomobject]@{ Path = $nodePath; Version = $Matches[1] }
+}
+
 function Save-DotfilesNodeInventory {
     param([Parameter(Mandatory = $true)][psobject]$State)
 
@@ -145,14 +159,17 @@ function Save-DotfilesNodeInventory {
     } else {
         throw 'npm not found; cannot inventory global packages. Migration was cancelled.'
     }
+    $node = Get-DotfilesStandaloneNodeInfo -State $State -NpmPath $npmPath
 
     $dir = Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $file = Join-Path $dir ("before-nvm-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$PID.json")
+    $file = Join-Path $dir ("before-nvm-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N') + '.json')
     [ordered]@{
         SavedAt = (Get-Date).ToString('o')
         StandaloneIds = @($State.StandaloneIds)
         StandalonePaths = @($State.StandalonePaths)
+        NodeExecutable = $node.Path
+        NodeVersion = $node.Version
         NpmExecutable = $npmPath
         GlobalPackages = @($globals)
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8 -ErrorAction Stop
