@@ -30,7 +30,7 @@ Review the dry-run and the relevant platform files before applying the configura
 | --- | --- | --- | --- | --- |
 | macOS | Supported | `install.sh` | Homebrew Bundle | Bash 3.2 compatibility, shell checks, and macOS defaults/Dock dry-runs |
 | Debian/Ubuntu | Supported | `install.sh` | APT | Bash and Zsh lifecycle tests on Ubuntu 24.04 |
-| Windows | Preview | `install.ps1` | WinGet | PowerShell parsing plus dry-run, sync, and Git restore smoke tests |
+| Windows | Preview | `install.ps1` | WinGet | PowerShell 5.1/7 parsing, isolated tests, plus dry-run, sync, and Git restore smoke tests |
 
 Other Linux distributions are not covered by the installer. The shell files can still be adapted manually, but package installation and platform setup assume Debian or Ubuntu.
 
@@ -76,7 +76,7 @@ Open a regular PowerShell window. WinGet may request elevation for individual pa
 
 5. Open a new PowerShell or Windows Terminal session to load the installed profile.
 
-See the [Windows guide](docs/windows.md) for WinGet recovery, package selection, changed files, local overlays, backup behavior, and known limitations. PowerShell 7 is installed through the fixed-path **MSI** variant (instead of WinGet's default MSIX) to support SSH sessions; existing Store/MSIX installations require explicit migration consent.
+See the [Windows guide](docs/windows.md) for WinGet recovery, package selection, changed files, local overlays, backup behavior, and known limitations. PowerShell 7 uses the [official ZIP](docs/windows.md#powershell-7-official-zip) at `%LOCALAPPDATA%\Programs\PowerShell\7\pwsh.exe`, a stable path usable from SSH. Existing MSI and Store/MSIX installations are kept; installing the ZIP alongside them requires confirmation or `-MigratePowerShellToZip`. ZIP updates are explicit through `windows/Install-PowerShellZip.ps1`; Store/WinGet updates remain separate.
 
 ### macOS
 
@@ -162,7 +162,7 @@ Run `./install.sh --help` for the complete option list. macOS-specific options s
 | `.\install.ps1 -DryRun` | Preview file, Git, and package operations without changing the machine |
 | `.\install.ps1 -Minimal` | Apply managed configuration but skip package installation |
 | `.\install.ps1 -Sync` | Reconcile profiles, copied configuration, and Git defaults without installing packages |
-| `.\install.ps1 -Force` or `-y` | Answer yes to package-group prompts; never authorize removal of Store PowerShell or standalone Node.js |
+| `.\install.ps1 -Force` or `-y` | Answer yes to package-group prompts; installing the ZIP alongside an existing PowerShell or migrating standalone Node.js requires separate consent |
 | `.\install.ps1 -Force -MigratePowerShellToZip` | Explicitly install the official PowerShell ZIP alongside an existing installation |
 | `.\install.ps1 -Force -MigrateNodeToNvm` | Explicitly migrate standalone Node and its global npm packages using NVM adoption |
 | `.\install.ps1 -CleanBackups` | Inspect the currently supported Windows backup-cleanup scope and ask before deletion |
@@ -303,7 +303,7 @@ Repository checks include:
 pwsh -File .\tests\windows-smoke.ps1
 ```
 
-GitHub Actions runs ShellCheck, `shfmt`, Unix installer tests, Ubuntu lifecycle tests, macOS defaults/Dock dry-runs, and Windows PowerShell smoke tests.
+GitHub Actions runs ShellCheck, `shfmt`, Unix installer tests, Ubuntu lifecycle tests, macOS defaults/Dock dry-runs, and Windows PowerShell 5.1/7 smoke tests. The Windows suite also checks ZIP and NVM failure handling and SSH key imports with isolated fixtures. Real ZIP installation/update and NVM migration checks run only through the opt-in `windows_zip_integration` and `windows_nvm_integration` workflow inputs on disposable Windows runners; see the [Windows guide](docs/windows.md#powershell-7-official-zip).
 
 ## Repository layout
 

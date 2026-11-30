@@ -120,7 +120,7 @@ Windows Terminal and TrafficMonitor configuration are currently copied during no
 | `.\install.ps1 -DryRun` | Preview files, Git changes, manifest selection, and missing packages without modifying the machine |
 | `.\install.ps1 -Minimal` | Apply managed files and Git defaults but skip package installation |
 | `.\install.ps1 -Sync` | Reconcile profiles, copied files, manifests, and Git defaults without installing packages |
-| `.\install.ps1 -Force` | Answer yes to package-group prompts, but not to removing PowerShell MSIX or standalone Node.js |
+| `.\install.ps1 -Force` | Answer yes to package-group prompts; installing the ZIP alongside an existing PowerShell or migrating standalone Node.js requires separate consent |
 | `.\install.ps1 -Force -MigratePowerShellToZip` | Explicit opt-in to install the official ZIP alongside an existing PowerShell |
 | `.\install.ps1 -Force -MigrateNodeToNvm` | Explicitly migrate standalone Node and its global npm packages using NVM adoption |
 | `.\install.ps1 -y` | Alias for `-Force` |
