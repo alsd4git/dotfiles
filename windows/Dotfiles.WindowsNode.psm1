@@ -375,7 +375,7 @@ function Invoke-DotfilesNvmBootstrap {
             if ($LASTEXITCODE -ne 0 -or $actualVersion.Count -ne 1 -or $actualVersion[0].Trim() -ne "v$originalVersion") {
                 throw "The retained NVM executable does not report original Node v$originalVersion; refusing to uninstall any remaining standalone Node."
             }
-            $adoptedJson = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json 2>$null | Out-String)
+            $adoptedJson = (& $adoptedNode $adoptedNpm ls -g --prefix $adoptedDir --depth=0 --json 2>$null | Out-String)
             if ($LASTEXITCODE -ne 0) { throw 'Unable to verify adopted npm globals.' }
             $adopted = $adoptedJson | ConvertFrom-Json -ErrorAction Stop
             Assert-DotfilesNpmInventory -Saved $saved -Adopted $adopted

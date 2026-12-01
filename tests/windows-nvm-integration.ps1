@@ -18,6 +18,7 @@ $standaloneNpm = Join-Path $nodeDirectory 'npm.cmd'
 if (-not (Test-Path -LiteralPath $standaloneNode) -or -not (Test-Path -LiteralPath $standaloneNpm)) { throw 'Standalone Node or npm was not installed in the expected path.' }
 $version = @(& $standaloneNode --version)
 if ($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -ne 'v26.13.1') { throw 'Unexpected standalone Node version.' }
+$env:npm_config_prefix = Join-Path $env:APPDATA 'npm'
 & $standaloneNpm install --global is-number@7.0.0
 if ($LASTEXITCODE -ne 0) { throw 'Failed to install the global package fixture.' }
 $originalPrefix = @(& $standaloneNpm config get prefix)
@@ -37,9 +38,13 @@ if (-not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (J
 $previousPrefix = $env:npm_config_prefix
 try {
     $env:npm_config_prefix = Join-Path $env:RUNNER_TEMP 'custom-global-prefix'
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:npm_config_prefix 'node_modules') | Out-Null
+    $inventoryDirectory = Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration'
+    $beforeCount = if (Test-Path -LiteralPath $inventoryDirectory) { @(Get-ChildItem -LiteralPath $inventoryDirectory -Filter 'before-nvm-*.json').Count } else { 0 }
     $failed = $false
     try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
     if (-not $failed -or -not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'A custom global prefix must stop before NVM installation.' }
+    if (@(Get-ChildItem -LiteralPath $inventoryDirectory -Filter 'before-nvm-*.json').Count -ne ($beforeCount + 1)) { throw 'The custom-prefix test did not reach the prefix guard.' }
 } finally {
     $env:npm_config_prefix = $previousPrefix
 }
@@ -118,7 +123,7 @@ if (-not $valid) { throw 'The adopted NVM default is not usable.' }
 $root = & $module { param($exe) Get-DotfilesNvmInstallRoot -NvmExecutable $exe } $nvm
 $adoptedNode = Join-Path $root 'v26.13.1\node.exe'
 $adoptedNpm = Join-Path $root 'v26.13.1\node_modules\npm\bin\npm-cli.js'
-$inventory = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json | Out-String) | ConvertFrom-Json
+$inventory = (& $adoptedNode $adoptedNpm ls -g --prefix (Split-Path -Parent $adoptedNode) --depth=0 --json | Out-String) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $inventory.dependencies.'is-number'.version -ne '7.0.0') { throw 'The global package fixture was not preserved.' }
 if (-not (Test-Path -LiteralPath $initialInventories[0].FullName)) { throw 'The original recovery inventory was not preserved.' }
 if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exists at the former installation path.' }
