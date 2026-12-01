@@ -81,7 +81,19 @@ $recoveryId = [guid]::NewGuid().ToString('N')
 $recoveredRuntime = Join-Path (Split-Path -Parent $nodeDirectory) ('node-backup-restore-' + $recoveryId)
 $recoveredGlobals = Join-Path (Split-Path -Parent $originalPrefix[0]) ('npm-backup-restore-' + $recoveryId)
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNodeBackup.psm1') -Force
-Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination $recoveredRuntime -GlobalDestination $recoveredGlobals
+try {
+    Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination $recoveredRuntime -GlobalDestination $recoveredGlobals
+} catch {
+    # These descriptors belong only to the disposable runner fixture.
+    $snapshotManifest = Get-Content -LiteralPath $fileManifests[0].FullName -Raw | ConvertFrom-Json
+    $entry = @($snapshotManifest.Sources | Where-Object Name -eq 'runtime')[0].Entries | Where-Object RelativePath -eq 'npx'
+    $restoredNpx = Join-Path $recoveredRuntime 'npx'
+    if ($entry -and (Test-Path -LiteralPath $restoredNpx)) {
+        Write-Host "Fixture expected ACL: $($entry.Security -replace 'S-1-5-[0-9-]+', '<sid>')"
+        Write-Host "Fixture restored ACL: $((Get-Acl -LiteralPath $restoredNpx).Sddl -replace 'S-1-5-[0-9-]+', '<sid>')"
+    }
+    throw
+}
 if ((& (Join-Path $recoveredRuntime 'node.exe') --version) -ne 'v26.13.1') { throw 'Recovered Node runtime did not run.' }
 if ((Get-Content -LiteralPath (Join-Path $recoveredGlobals 'node_modules\is-number\dotfiles-local-fixture.txt') -Raw) -ne 'local data not available from the npm registry') { throw 'Recovered local module data differs from the original.' }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
