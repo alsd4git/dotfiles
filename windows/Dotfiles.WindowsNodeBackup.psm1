@@ -1,6 +1,18 @@
 # File snapshot helpers for standalone Node migration. Importing has no side effects.
 Set-StrictMode -Version Latest
 
+function Test-DotfilesSnapshotSecurity {
+    param([Parameter(Mandatory = $true)][string]$Expected, [Parameter(Mandatory = $true)][string]$Actual)
+    # Windows may set the auto-inherited bookkeeping flag when applying an
+    # otherwise identical descriptor. Keep protection flags and every ACE.
+    $ignored = [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited -bor [Security.AccessControl.ControlFlags]::SystemAclAutoInherited
+    $left = New-Object Security.AccessControl.RawSecurityDescriptor($Expected)
+    $right = New-Object Security.AccessControl.RawSecurityDescriptor($Actual)
+    $left.SetFlags($left.ControlFlags -band (-bnot $ignored))
+    $right.SetFlags($right.ControlFlags -band (-bnot $ignored))
+    return $left.GetSddlForm([Security.AccessControl.AccessControlSections]::All) -eq $right.GetSddlForm([Security.AccessControl.AccessControlSections]::All)
+}
+
 function Get-DotfilesSnapshotEntries {
     param([Parameter(Mandatory = $true)][string]$Root)
 
@@ -176,7 +188,7 @@ function Restore-DotfilesNodeFileBackup {
             $security = if ($entry.Directory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
             $security.SetSecurityDescriptorSddlForm([string]$entry.Security)
             Set-Acl -LiteralPath $path -AclObject $security -ErrorAction Stop
-            if ((Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl -ne $entry.Security) { throw "Restore security verification failed for $path." }
+            if (-not (Test-DotfilesSnapshotSecurity -Expected $entry.Security -Actual (Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl)) { throw "Restore security verification failed for $path." }
         }
     }
 }
