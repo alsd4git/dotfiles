@@ -169,8 +169,9 @@ function Restore-DotfilesNodeFileBackup {
             $item = $restoredByPath[$entry.RelativePath]
             if (-not $item -or $item.Directory -ne $entry.Directory -or $item.Length -ne $entry.Length -or $item.Hash -ne $entry.Hash -or $item.Attributes -ne $entry.Attributes -or [math]::Abs($item.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) { throw "Restore verification failed for $($plan.Target)." }
         }
-        # Restore restrictive directory ACLs after their children have been copied.
-        foreach ($entry in @($plan.Snapshot.Entries | Sort-Object { $_.RelativePath.Length } -Descending)) {
+        # Restore directory ACLs before their children so inherited entries are
+        # calculated against the original parent security, then verify each ACL.
+        foreach ($entry in @($plan.Snapshot.Entries | Sort-Object { $_.RelativePath.Length })) {
             $path = if ($entry.RelativePath) { Join-Path $plan.Target $entry.RelativePath } else { $plan.Target }
             $security = if ($entry.Directory) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
             $security.SetSecurityDescriptorSddlForm([string]$entry.Security)
