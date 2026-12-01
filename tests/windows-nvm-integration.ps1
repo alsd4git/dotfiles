@@ -62,11 +62,13 @@ $initialInventory = Get-Content -LiteralPath $initialInventories[0].FullName -Ra
 if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'Recovery inventory is incomplete.' }
 $fileManifests = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'manifest.json' -Recurse)
 if ($fileManifests.Count -ne 1) { throw 'Expected one verified Node file backup before the injected failure.' }
-$recoveryRoot = Join-Path $env:RUNNER_TEMP ('node-backup-restore-' + [guid]::NewGuid().ToString('N'))
+$recoveryId = [guid]::NewGuid().ToString('N')
+$recoveredRuntime = Join-Path (Split-Path -Parent $nodeDirectory) ('node-backup-restore-' + $recoveryId)
+$recoveredGlobals = Join-Path (Split-Path -Parent $originalPrefix[0]) ('npm-backup-restore-' + $recoveryId)
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNodeBackup.psm1') -Force
-Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination (Join-Path $recoveryRoot 'runtime') -GlobalDestination (Join-Path $recoveryRoot 'globals')
-if ((& (Join-Path $recoveryRoot 'runtime\node.exe') --version) -ne 'v26.13.1') { throw 'Recovered Node runtime did not run.' }
-if ((Get-Content -LiteralPath (Join-Path $recoveryRoot 'globals\node_modules\is-number\dotfiles-local-fixture.txt') -Raw) -ne 'local data not available from the npm registry') { throw 'Recovered local module data differs from the original.' }
+Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination $recoveredRuntime -GlobalDestination $recoveredGlobals
+if ((& (Join-Path $recoveredRuntime 'node.exe') --version) -ne 'v26.13.1') { throw 'Recovered Node runtime did not run.' }
+if ((Get-Content -LiteralPath (Join-Path $recoveredGlobals 'node_modules\is-number\dotfiles-local-fixture.txt') -Raw) -ne 'local data not available from the npm registry') { throw 'Recovered local module data differs from the original.' }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 

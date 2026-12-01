@@ -17,6 +17,8 @@ function Set-DotfilesSnapshotDirectoryTimes {
     param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)][object[]]$Entries)
     # Copying children can change directory timestamps after robocopy creates
     # them. Restore times from the leaves upwards before verification.
+    $paths = @((Get-Item -LiteralPath $Root -Force -ErrorAction Stop)) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force -ErrorAction Stop)
+    if (@($paths | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { throw "A reparse point appeared in the copied tree: $Root" }
     foreach ($entry in @($Entries | Where-Object { $_.Directory } | Sort-Object { $_.RelativePath.Length } -Descending)) {
         $path = if ($entry.RelativePath) { Join-Path $Root $entry.RelativePath } else { $Root }
         [IO.Directory]::SetLastWriteTimeUtc($path, [DateTime]::new([long]$entry.LastWriteUtc, [DateTimeKind]::Utc))
@@ -99,7 +101,7 @@ function Save-DotfilesNodeFileBackup {
     foreach ($snapshot in $snapshots) {
         if (-not $snapshot.Exists) { continue }
         $target = Join-Path $snapshotPath $snapshot.Name
-        & robocopy.exe $snapshot.OriginalPath $target /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        & robocopy.exe $snapshot.OriginalPath $target /E /COPY:DAT /DCOPY:DAT /XJ /SL /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -gt 1) { throw "Node file backup failed; incomplete files are in $snapshotPath (robocopy $LASTEXITCODE)." }
         Set-DotfilesSnapshotDirectoryTimes -Root $target -Entries $snapshot.Entries
         $copied = @(Get-DotfilesSnapshotEntries -Root $target)
@@ -119,7 +121,10 @@ function Save-DotfilesNodeFileBackup {
         foreach ($entry in $after) { $afterByPath[$entry.RelativePath] = $entry }
         foreach ($entry in $snapshot.Entries) {
             $current = $afterByPath[$entry.RelativePath]
-            if (-not $current -or $current.Directory -ne $entry.Directory -or $current.Length -ne $entry.Length -or $current.Hash -ne $entry.Hash -or $current.Attributes -ne $entry.Attributes -or [math]::Abs($current.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond -or $current.Security -ne $entry.Security) { throw "Node files changed during backup; inspect $snapshotPath and retry." }
+            if (-not $current -or $current.Directory -ne $entry.Directory -or $current.Length -ne $entry.Length -or $current.Hash -ne $entry.Hash) { throw "Node file content changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
+            if ($current.Attributes -ne $entry.Attributes) { throw "Node file attributes changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
+            if ([math]::Abs($current.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) { throw "Node file timestamp changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
+            if ($current.Security -ne $entry.Security) { throw "Node file security changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
         }
     }
     $manifestPath = Join-Path $snapshotPath 'manifest.json'
@@ -184,7 +189,7 @@ function Restore-DotfilesNodeFileBackup {
 
     foreach ($plan in $plans) {
         if (-not $plan.Snapshot.Exists) { continue }
-        & robocopy.exe $plan.Source $plan.Target /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        & robocopy.exe $plan.Source $plan.Target /E /COPY:DAT /DCOPY:DAT /XJ /SL /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -gt 1) { throw "Restore failed; inspect $($plan.Target) (robocopy $LASTEXITCODE)." }
         Set-DotfilesSnapshotDirectoryTimes -Root $plan.Target -Entries $plan.Snapshot.Entries
         $restored = @(Get-DotfilesSnapshotEntries -Root $plan.Target)
