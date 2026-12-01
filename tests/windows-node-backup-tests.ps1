@@ -2,6 +2,15 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNodeBackup.psm1') -Force
+$backupModule = Get-Module Dotfiles.WindowsNodeBackup
+& $backupModule {
+    $allowA = 'O:SYG:SYD:(A;ID;0x1200a9;;;BU)(A;ID;FA;;;BA)'
+    $allowB = 'O:SYG:SYD:AI(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)'
+    if (-not (Test-DotfilesSnapshotSecurity -Expected $allowA -Actual $allowB)) { throw 'Equivalent allow ACEs should not depend on order.' }
+    $denyA = 'O:SYG:SYD:(D;;0x2;;;BU)(A;;FA;;;BU)'
+    $denyB = 'O:SYG:SYD:(A;;FA;;;BU)(D;;0x2;;;BU)'
+    if (Test-DotfilesSnapshotSecurity -Expected $denyA -Actual $denyB) { throw 'Reordering deny ACEs must not be accepted.' }
+}
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('dotfiles-node-backup-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testRoot | Out-Null

@@ -10,7 +10,23 @@ function Test-DotfilesSnapshotSecurity {
     $right = New-Object Security.AccessControl.RawSecurityDescriptor($Actual)
     $left.SetFlags($left.ControlFlags -band (-bnot $ignored))
     $right.SetFlags($right.ControlFlags -band (-bnot $ignored))
-    return $left.GetSddlForm([Security.AccessControl.AccessControlSections]::All) -eq $right.GetSddlForm([Security.AccessControl.AccessControlSections]::All)
+    if ($left.GetSddlForm([Security.AccessControl.AccessControlSections]::All) -eq $right.GetSddlForm([Security.AccessControl.AccessControlSections]::All)) { return $true }
+    if ($left.ControlFlags -ne $right.ControlFlags -or [string]$left.Owner -ne [string]$right.Owner -or [string]$left.Group -ne [string]$right.Group -or $left.SystemAcl -or $right.SystemAcl -or -not $left.DiscretionaryAcl -or -not $right.DiscretionaryAcl -or $left.DiscretionaryAcl.Revision -ne $right.DiscretionaryAcl.Revision) { return $false }
+    # Windows can reorder allow-only ACEs when applying inheritance. Deny or
+    # callback ACE ordering can change access, so those still require exact SDDL.
+    $aceLists = @()
+    foreach ($acl in @($left.DiscretionaryAcl, $right.DiscretionaryAcl)) {
+        $aces = @()
+        foreach ($ace in $acl) {
+            if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed -or $ace.IsCallback) { return $false }
+            $bytes = New-Object byte[] $ace.BinaryLength
+            $ace.GetBinaryForm($bytes, 0)
+            $aces += [Convert]::ToBase64String($bytes)
+        }
+        $aceLists += ,@($aces | Sort-Object -CaseSensitive)
+    }
+    if ($aceLists[0].Count -ne $aceLists[1].Count) { return $false }
+    return @((Compare-Object $aceLists[0] $aceLists[1] -CaseSensitive)).Count -eq 0
 }
 
 function Set-DotfilesSnapshotDirectoryTimes {
