@@ -14,7 +14,9 @@ $sources = @(
     'tests/windows-powershell-zip-tests.ps1'
     'tests/windows-powershell-zip-integration.ps1'
     'windows/Dotfiles.WindowsNode.psm1'
+    'windows/Dotfiles.WindowsNodeBackup.psm1'
     'tests/windows-node-tests.ps1'
+    'tests/windows-node-backup-tests.ps1'
     'tests/windows-nvm-integration.ps1'
     'scripts/import-ssh-keys.ps1'
     'tests/windows-ssh-key-tests.ps1'
@@ -77,6 +79,7 @@ if ($env:OS -ne 'Windows_NT') {
     return
 }
 
+& (Join-Path $repoRoot 'tests/windows-node-backup-tests.ps1')
 & (Join-Path $repoRoot 'tests/windows-powershell-zip-tests.ps1')
 & (Join-Path $repoRoot 'tests/windows-ssh-key-tests.ps1')
 

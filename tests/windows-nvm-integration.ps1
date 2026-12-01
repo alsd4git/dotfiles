@@ -18,8 +18,13 @@ $standaloneNpm = Join-Path $nodeDirectory 'npm.cmd'
 if (-not (Test-Path -LiteralPath $standaloneNode) -or -not (Test-Path -LiteralPath $standaloneNpm)) { throw 'Standalone Node or npm was not installed in the expected path.' }
 $version = @(& $standaloneNode --version)
 if ($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -ne 'v26.13.1') { throw 'Unexpected standalone Node version.' }
+$env:npm_config_prefix = Join-Path $env:APPDATA 'npm'
 & $standaloneNpm install --global is-number@7.0.0
 if ($LASTEXITCODE -ne 0) { throw 'Failed to install the global package fixture.' }
+$originalPrefix = @(& $standaloneNpm config get prefix)
+if ($LASTEXITCODE -ne 0 -or $originalPrefix.Count -ne 1) { throw 'Could not find the standalone global prefix.' }
+$fixtureData = Join-Path $originalPrefix[0] 'node_modules\is-number\dotfiles-local-fixture.txt'
+[IO.File]::WriteAllText($fixtureData, 'local data not available from the npm registry')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
@@ -29,6 +34,20 @@ if ((Get-DotfilesNodePlan -State $state) -ne 'Prompt') { throw 'Standalone Node 
 Invoke-DotfilesNvmBootstrap -DryRun -ExplicitMigration
 Invoke-DotfilesNvmBootstrap -NonInteractive
 if (-not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'Dry-run or noninteractive mode changed the installation.' }
+
+$previousPrefix = $env:npm_config_prefix
+try {
+    $env:npm_config_prefix = Join-Path $env:RUNNER_TEMP 'custom-global-prefix'
+    New-Item -ItemType Directory -Force -Path (Join-Path $env:npm_config_prefix 'node_modules') | Out-Null
+    $inventoryDirectory = Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration'
+    $beforeCount = if (Test-Path -LiteralPath $inventoryDirectory) { @(Get-ChildItem -LiteralPath $inventoryDirectory -Filter 'before-nvm-*.json').Count } else { 0 }
+    $failed = $false
+    try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
+    if (-not $failed -or -not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'A custom global prefix must stop before NVM installation.' }
+    if (@(Get-ChildItem -LiteralPath $inventoryDirectory -Filter 'before-nvm-*.json').Count -ne ($beforeCount + 1)) { throw 'The custom-prefix test did not reach the prefix guard.' }
+} finally {
+    $env:npm_config_prefix = $previousPrefix
+}
 
 $module = Get-Module Dotfiles.WindowsNode
 & $module {
@@ -52,10 +71,19 @@ $failed = $false
 try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
 $injected = & $module { $script:injectedVerificationFailureCount }
 if (-not $failed -or $injected -ne 1) { throw 'Expected the post-adoption verification failure.' }
-$initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
+$initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json' | Where-Object { @((Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).GlobalPackages) -contains 'is-number@7.0.0' })
 if ($initialInventories.Count -ne 1) { throw 'Recovery inventory was not saved before the failure.' }
 $initialInventory = Get-Content -LiteralPath $initialInventories[0].FullName -Raw | ConvertFrom-Json
 if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'Recovery inventory is incomplete.' }
+$fileManifests = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'manifest.json' -Recurse)
+if ($fileManifests.Count -ne 1) { throw 'Expected one verified Node file backup before the injected failure.' }
+$recoveryId = [guid]::NewGuid().ToString('N')
+$recoveredRuntime = Join-Path (Split-Path -Parent $nodeDirectory) ('node-backup-restore-' + $recoveryId)
+$recoveredGlobals = Join-Path (Split-Path -Parent $originalPrefix[0]) ('npm-backup-restore-' + $recoveryId)
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNodeBackup.psm1') -Force
+Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination $recoveredRuntime -GlobalDestination $recoveredGlobals
+if ((& (Join-Path $recoveredRuntime 'node.exe') --version) -ne 'v26.13.1') { throw 'Recovered Node runtime did not run.' }
+if ((Get-Content -LiteralPath (Join-Path $recoveredGlobals 'node_modules\is-number\dotfiles-local-fixture.txt') -Raw) -ne 'local data not available from the npm registry') { throw 'Recovered local module data differs from the original.' }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 
@@ -95,7 +123,7 @@ if (-not $valid) { throw 'The adopted NVM default is not usable.' }
 $root = & $module { param($exe) Get-DotfilesNvmInstallRoot -NvmExecutable $exe } $nvm
 $adoptedNode = Join-Path $root 'v26.13.1\node.exe'
 $adoptedNpm = Join-Path $root 'v26.13.1\node_modules\npm\bin\npm-cli.js'
-$inventory = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json | Out-String) | ConvertFrom-Json
+$inventory = (& $adoptedNode $adoptedNpm ls -g --prefix (Split-Path -Parent $adoptedNode) --depth=0 --json | Out-String) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or $inventory.dependencies.'is-number'.version -ne '7.0.0') { throw 'The global package fixture was not preserved.' }
 if (-not (Test-Path -LiteralPath $initialInventories[0].FullName)) { throw 'The original recovery inventory was not preserved.' }
 if (Test-Path -LiteralPath $standaloneNode) { throw 'Standalone Node still exists at the former installation path.' }

@@ -1,5 +1,6 @@
 # Installer-only NVM v2 bootstrap. Importing this module has no side effects.
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'Dotfiles.WindowsNodeBackup.psm1') -ErrorAction Stop
 
 $script:NvmPackageId = 'AuthorSoftware.NVMWindows'
 $script:NvmVersion = '2.0.1'
@@ -120,6 +121,14 @@ function Get-DotfilesStandaloneNodeInfo {
         throw 'Cannot determine the standalone Node version; migration was cancelled.'
     }
     return [pscustomobject]@{ Path = $nodePath; Version = $Matches[1] }
+}
+
+function Test-DotfilesNvmCommunityGlobalPrefix {
+    param([Parameter(Mandatory = $true)][string]$Prefix, [Parameter(Mandatory = $true)][string]$AppData)
+    if ($Prefix -notmatch '^[A-Za-z]:[\\/]' -or $AppData -notmatch '^[A-Za-z]:[\\/]') { return $false }
+    $actual = [IO.Path]::GetFullPath($Prefix).TrimEnd('\')
+    $supported = [IO.Path]::GetFullPath((Join-Path $AppData 'npm')).TrimEnd('\')
+    return $actual.Equals($supported, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Save-DotfilesNodeInventory {
@@ -302,7 +311,7 @@ function Invoke-DotfilesNvmBootstrap {
 
     if ($DryRun) {
         if ($plan -eq 'Migrate') {
-            Write-Host '  Would save the npm inventory and run NVM adoption; setup may uninstall standalone Node.'
+            Write-Host '  Would save and verify Node files and the npm inventory before NVM adoption; setup may uninstall standalone Node.'
         } else {
             Write-Host "  Would install $script:NvmPackageId $script:NvmVersion and Node LTS."
         }
@@ -310,10 +319,19 @@ function Invoke-DotfilesNvmBootstrap {
     }
 
     $backup = $null
+    $fileBackup = $null
     try {
         if ($plan -eq 'Migrate') {
             $backup = Save-DotfilesNodeInventory -State $state
             Write-Host "  Saved npm globals inventory: $backup"
+            $savedInventory = Get-Content -LiteralPath $backup -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $globalPrefix = @(& $savedInventory.NpmExecutable config get prefix 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $globalPrefix.Count -ne 1 -or [string]::IsNullOrWhiteSpace($globalPrefix[0])) { throw 'Cannot determine the npm global prefix; migration was cancelled.' }
+            if (-not $state.NvmExecutable -and (-not $env:APPDATA -or -not (Test-DotfilesNvmCommunityGlobalPrefix -Prefix $globalPrefix[0].Trim() -AppData $env:APPDATA))) {
+                throw 'NVM Community adoption only copies the default AppData npm prefix; a custom global prefix requires manual migration.'
+            }
+            $fileBackup = Save-DotfilesNodeFileBackup -RuntimeDirectory (Split-Path -Parent $savedInventory.NodeExecutable) -GlobalPrefix $globalPrefix[0].Trim() -DestinationRoot (Split-Path -Parent $backup)
+            Write-Host "  Verified Node file backup: $fileBackup"
         }
 
         $nvmExe = $state.NvmExecutable
@@ -357,7 +375,7 @@ function Invoke-DotfilesNvmBootstrap {
             if ($LASTEXITCODE -ne 0 -or $actualVersion.Count -ne 1 -or $actualVersion[0].Trim() -ne "v$originalVersion") {
                 throw "The retained NVM executable does not report original Node v$originalVersion; refusing to uninstall any remaining standalone Node."
             }
-            $adoptedJson = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json 2>$null | Out-String)
+            $adoptedJson = (& $adoptedNode $adoptedNpm ls -g --prefix $adoptedDir --depth=0 --json 2>$null | Out-String)
             if ($LASTEXITCODE -ne 0) { throw 'Unable to verify adopted npm globals.' }
             $adopted = $adoptedJson | ConvertFrom-Json -ErrorAction Stop
             Assert-DotfilesNpmInventory -Saved $saved -Adopted $adopted
@@ -380,6 +398,7 @@ function Invoke-DotfilesNvmBootstrap {
     } catch {
         Write-Warning "NVM bootstrap incomplete: $($_.Exception.Message)"
         if ($backup) { Write-Warning "Saved npm inventory: $backup" }
+        if ($fileBackup) { Write-Warning "Verified Node file backup: $fileBackup" }
         Write-Warning 'No automatic rollback was attempted. Inspect WinGet and PATH before rerunning.'
         throw 'NVM bootstrap failed; package installation was stopped to avoid concealing a Node/PATH conflict.'
     }

@@ -255,6 +255,12 @@ try {
             $script:guardInventory | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:guardInventoryPath -Encoding UTF8
             return $script:guardInventoryPath
         }
+        function script:dotfilesGuardNpm {
+            if (($args -join ' ') -ne 'config get prefix') { throw 'Unexpected npm command in the migration fixture.' }
+            $global:LASTEXITCODE = 0
+            return $script:guardRoot
+        }
+        function script:Save-DotfilesNodeFileBackup { param($RuntimeDirectory, $GlobalPrefix, $DestinationRoot) return $script:guardInventoryPath }
         # Isolate the final migration guard from the earlier default check: the
         # runtime/default can become invalid after that earlier check succeeds.
         function script:Test-DotfilesNvmDefault { param($NvmExecutable) return $true }
@@ -298,7 +304,7 @@ try {
                 [string]$AdoptedJson = '{"dependencies":{}}',
                 [switch]$ShouldSucceed
             )
-            $script:guardInventory = [ordered]@{ GlobalPackages = @($GlobalPackages) }
+            $script:guardInventory = [ordered]@{ GlobalPackages = @($GlobalPackages); NpmExecutable = 'dotfilesGuardNpm'; NodeExecutable = $script:guardStandalone }
             if (-not $MissingVersion) { $script:guardInventory['NodeVersion'] = $SavedVersion }
             $script:guardDefaultVersion = $DefaultVersion
             $script:guardDefaultExit = $DefaultExit
