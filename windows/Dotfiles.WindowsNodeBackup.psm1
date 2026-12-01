@@ -13,6 +13,16 @@ function Test-DotfilesSnapshotSecurity {
     return $left.GetSddlForm([Security.AccessControl.AccessControlSections]::All) -eq $right.GetSddlForm([Security.AccessControl.AccessControlSections]::All)
 }
 
+function Set-DotfilesSnapshotDirectoryTimes {
+    param([Parameter(Mandatory = $true)][string]$Root, [Parameter(Mandatory = $true)][object[]]$Entries)
+    # Copying children can change directory timestamps after robocopy creates
+    # them. Restore times from the leaves upwards before verification.
+    foreach ($entry in @($Entries | Where-Object { $_.Directory } | Sort-Object { $_.RelativePath.Length } -Descending)) {
+        $path = if ($entry.RelativePath) { Join-Path $Root $entry.RelativePath } else { $Root }
+        [IO.Directory]::SetLastWriteTimeUtc($path, [DateTime]::new([long]$entry.LastWriteUtc, [DateTimeKind]::Utc))
+    }
+}
+
 function Get-DotfilesSnapshotEntries {
     param([Parameter(Mandatory = $true)][string]$Root)
 
@@ -91,13 +101,16 @@ function Save-DotfilesNodeFileBackup {
         $target = Join-Path $snapshotPath $snapshot.Name
         & robocopy.exe $snapshot.OriginalPath $target /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -gt 1) { throw "Node file backup failed; incomplete files are in $snapshotPath (robocopy $LASTEXITCODE)." }
+        Set-DotfilesSnapshotDirectoryTimes -Root $target -Entries $snapshot.Entries
         $copied = @(Get-DotfilesSnapshotEntries -Root $target)
         if ($copied.Count -ne $snapshot.Entries.Count) { throw "Node file backup verification failed; inspect $snapshotPath." }
         $byPath = @{}
         foreach ($entry in $copied) { $byPath[$entry.RelativePath] = $entry }
         foreach ($entry in $snapshot.Entries) {
             $copy = $byPath[$entry.RelativePath]
-            if (-not $copy -or $copy.Directory -ne $entry.Directory -or $copy.Length -ne $entry.Length -or $copy.Hash -ne $entry.Hash -or $copy.Attributes -ne $entry.Attributes -or [math]::Abs($copy.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) { throw "Node file backup verification failed for '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath." }
+            if (-not $copy -or $copy.Directory -ne $entry.Directory -or $copy.Length -ne $entry.Length -or $copy.Hash -ne $entry.Hash) { throw "Node file backup content verification failed for '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath." }
+            if ($copy.Attributes -ne $entry.Attributes) { throw "Node file backup attribute verification failed for '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath." }
+            if ([math]::Abs($copy.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) { throw "Node file backup timestamp verification failed for '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath." }
         }
         # A second source scan catches changes made while the copy was in progress.
         $after = @(Get-DotfilesSnapshotEntries -Root $snapshot.OriginalPath)
@@ -173,6 +186,7 @@ function Restore-DotfilesNodeFileBackup {
         if (-not $plan.Snapshot.Exists) { continue }
         & robocopy.exe $plan.Source $plan.Target /E /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -gt 1) { throw "Restore failed; inspect $($plan.Target) (robocopy $LASTEXITCODE)." }
+        Set-DotfilesSnapshotDirectoryTimes -Root $plan.Target -Entries $plan.Snapshot.Entries
         $restored = @(Get-DotfilesSnapshotEntries -Root $plan.Target)
         if ($restored.Count -ne @($plan.Snapshot.Entries).Count) { throw "Restore verification failed for $($plan.Target)." }
         $restoredByPath = @{}
