@@ -20,6 +20,10 @@ $version = @(& $standaloneNode --version)
 if ($LASTEXITCODE -ne 0 -or $version.Count -ne 1 -or $version[0] -ne 'v26.13.1') { throw 'Unexpected standalone Node version.' }
 & $standaloneNpm install --global is-number@7.0.0
 if ($LASTEXITCODE -ne 0) { throw 'Failed to install the global package fixture.' }
+$originalPrefix = @(& $standaloneNpm config get prefix)
+if ($LASTEXITCODE -ne 0 -or $originalPrefix.Count -ne 1) { throw 'Could not find the standalone global prefix.' }
+$fixtureData = Join-Path $originalPrefix[0] 'node_modules\is-number\dotfiles-local-fixture.txt'
+[IO.File]::WriteAllText($fixtureData, 'local data not available from the npm registry')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
@@ -56,6 +60,13 @@ $initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 
 if ($initialInventories.Count -ne 1) { throw 'Recovery inventory was not saved before the failure.' }
 $initialInventory = Get-Content -LiteralPath $initialInventories[0].FullName -Raw | ConvertFrom-Json
 if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'Recovery inventory is incomplete.' }
+$fileManifests = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'manifest.json' -Recurse)
+if ($fileManifests.Count -ne 1) { throw 'Expected one verified Node file backup before the injected failure.' }
+$recoveryRoot = Join-Path $env:RUNNER_TEMP ('node-backup-restore-' + [guid]::NewGuid().ToString('N'))
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNodeBackup.psm1') -Force
+Restore-DotfilesNodeFileBackup -ManifestPath $fileManifests[0].FullName -RuntimeDestination (Join-Path $recoveryRoot 'runtime') -GlobalDestination (Join-Path $recoveryRoot 'globals')
+if ((& (Join-Path $recoveryRoot 'runtime\node.exe') --version) -ne 'v26.13.1') { throw 'Recovered Node runtime did not run.' }
+if ((Get-Content -LiteralPath (Join-Path $recoveryRoot 'globals\node_modules\is-number\dotfiles-local-fixture.txt') -Raw) -ne 'local data not available from the npm registry') { throw 'Recovered local module data differs from the original.' }
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
 

@@ -1,5 +1,6 @@
 # Installer-only NVM v2 bootstrap. Importing this module has no side effects.
 Set-StrictMode -Version Latest
+Import-Module (Join-Path $PSScriptRoot 'Dotfiles.WindowsNodeBackup.psm1') -ErrorAction Stop
 
 $script:NvmPackageId = 'AuthorSoftware.NVMWindows'
 $script:NvmVersion = '2.0.1'
@@ -302,7 +303,7 @@ function Invoke-DotfilesNvmBootstrap {
 
     if ($DryRun) {
         if ($plan -eq 'Migrate') {
-            Write-Host '  Would save the npm inventory and run NVM adoption; setup may uninstall standalone Node.'
+            Write-Host '  Would save and verify Node files and the npm inventory before NVM adoption; setup may uninstall standalone Node.'
         } else {
             Write-Host "  Would install $script:NvmPackageId $script:NvmVersion and Node LTS."
         }
@@ -310,10 +311,16 @@ function Invoke-DotfilesNvmBootstrap {
     }
 
     $backup = $null
+    $fileBackup = $null
     try {
         if ($plan -eq 'Migrate') {
             $backup = Save-DotfilesNodeInventory -State $state
             Write-Host "  Saved npm globals inventory: $backup"
+            $savedInventory = Get-Content -LiteralPath $backup -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $globalPrefix = @(& $savedInventory.NpmExecutable config get prefix 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $globalPrefix.Count -ne 1 -or [string]::IsNullOrWhiteSpace($globalPrefix[0])) { throw 'Cannot determine the npm global prefix; migration was cancelled.' }
+            $fileBackup = Save-DotfilesNodeFileBackup -RuntimeDirectory (Split-Path -Parent $savedInventory.NodeExecutable) -GlobalPrefix $globalPrefix[0].Trim() -DestinationRoot (Split-Path -Parent $backup)
+            Write-Host "  Verified Node file backup: $fileBackup"
         }
 
         $nvmExe = $state.NvmExecutable
@@ -380,6 +387,7 @@ function Invoke-DotfilesNvmBootstrap {
     } catch {
         Write-Warning "NVM bootstrap incomplete: $($_.Exception.Message)"
         if ($backup) { Write-Warning "Saved npm inventory: $backup" }
+        if ($fileBackup) { Write-Warning "Verified Node file backup: $fileBackup" }
         Write-Warning 'No automatic rollback was attempted. Inspect WinGet and PATH before rerunning.'
         throw 'NVM bootstrap failed; package installation was stopped to avoid concealing a Node/PATH conflict.'
     }
