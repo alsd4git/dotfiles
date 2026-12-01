@@ -337,16 +337,29 @@ function Invoke-DotfilesNvmBootstrap {
         if ($plan -eq 'Migrate') {
             # Verify the adopted executable and npm global inventory before removing
             # any standalone installation still present after the NVM installer.
+            $saved = Get-Content -LiteralPath $backup -Raw | ConvertFrom-Json -ErrorAction Stop
+            $savedVersion = $saved.PSObject.Properties['NodeVersion']
+            if (-not $savedVersion -or $savedVersion.Value -isnot [string] -or $savedVersion.Value -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+                throw 'The saved inventory has no valid original Node version; refusing to uninstall any remaining standalone Node.'
+            }
+            $originalVersion = [string]$savedVersion.Value
             $versionText = (& $nvmExe default 2>$null | Out-String)
-            if ($versionText -notmatch '(?m)^\s*Default\s*:\s*v?(\d+\.\d+\.\d+)\s*$') { throw 'Cannot identify the adopted Node version.' }
-            $adoptedDir = Join-Path (Get-DotfilesNvmInstallRoot -NvmExecutable $nvmExe) ("v" + $Matches[1])
+            if ($LASTEXITCODE -ne 0 -or $versionText -notmatch '(?m)^\s*Default\s*:\s*v?(\d+\.\d+\.\d+)\s*$') { throw 'Cannot identify the adopted Node version.' }
+            $adoptedVersion = $Matches[1]
+            if ($adoptedVersion -ne $originalVersion) {
+                throw "NVM default v$adoptedVersion does not match original Node v$originalVersion; refusing to uninstall any remaining standalone Node."
+            }
+            $adoptedDir = Join-Path (Get-DotfilesNvmInstallRoot -NvmExecutable $nvmExe) ("v" + $adoptedVersion)
             $adoptedNode = Join-Path $adoptedDir 'node.exe'
             $adoptedNpm = Join-Path $adoptedDir 'node_modules\npm\bin\npm-cli.js'
             if (-not (Test-Path -LiteralPath $adoptedNode) -or -not (Test-Path -LiteralPath $adoptedNpm)) { throw 'Adopted Node or npm is missing.' }
+            $actualVersion = @(& $adoptedNode --version 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $actualVersion.Count -ne 1 -or $actualVersion[0].Trim() -ne "v$originalVersion") {
+                throw "The retained NVM executable does not report original Node v$originalVersion; refusing to uninstall any remaining standalone Node."
+            }
             $adoptedJson = (& $adoptedNode $adoptedNpm ls -g --depth=0 --json 2>$null | Out-String)
             if ($LASTEXITCODE -ne 0) { throw 'Unable to verify adopted npm globals.' }
             $adopted = $adoptedJson | ConvertFrom-Json -ErrorAction Stop
-            $saved = Get-Content -LiteralPath $backup -Raw | ConvertFrom-Json -ErrorAction Stop
             Assert-DotfilesNpmInventory -Saved $saved -Adopted $adopted
             $installedNow = @(Get-WingetInstalledPackageIds -Refresh)
             foreach ($id in $state.StandaloneIds) {

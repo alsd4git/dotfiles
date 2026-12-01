@@ -232,6 +232,122 @@ foreach ($badJson in @('{"dependencies":{"example":{"version":"4.5.6"}}}', '{"de
     if (-not $failed) { throw 'Inventory verification accepted a missing or changed package.' }
 }
 
+# Exercise migration through the uninstall boundary with an already present NVM.
+# Commands and runtime files below are disposable fixtures; no real manager runs.
+Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+$migrationRoot = Join-Path ([IO.Path]::GetTempPath()) ("dotfiles-node-guard-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $migrationRoot | Out-Null
+try {
+    $nodeModule = Get-Module Dotfiles.WindowsNode
+    & $nodeModule {
+        param($FixtureRoot)
+        $script:guardRoot = $FixtureRoot
+        $script:guardStandalone = Join-Path $FixtureRoot 'original-node.exe'
+        $script:guardInventoryPath = Join-Path $FixtureRoot 'inventory.json'
+        function script:Get-DotfilesNodeState {
+            [pscustomobject]@{
+                NvmExecutable = 'dotfilesGuardNvm'; HasLegacyNvm = $false; OtherNodePaths = @()
+                HasStandaloneNode = $true; StandaloneIds = @('OpenJS.NodeJS.LTS'); StandalonePaths = @($script:guardStandalone)
+            }
+        }
+        function script:Save-DotfilesNodeInventory {
+            param($State)
+            $script:guardInventory | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:guardInventoryPath -Encoding UTF8
+            return $script:guardInventoryPath
+        }
+        # Isolate the final migration guard from the earlier default check: the
+        # runtime/default can become invalid after that earlier check succeeds.
+        function script:Test-DotfilesNvmDefault { param($NvmExecutable) return $true }
+        function script:dotfilesGuardNvm {
+            if ($args[0] -ne 'default') { throw 'Unexpected NVM command in the migration fixture.' }
+            $global:LASTEXITCODE = $script:guardDefaultExit
+            return "Default : v$script:guardDefaultVersion"
+        }
+        function script:Get-DotfilesNvmInstallRoot { param($NvmExecutable) return $script:guardRoot }
+        function script:Join-Path {
+            param($Path, $ChildPath)
+            # Substitute a harmless batch fixture for the retained node.exe.
+            if ($ChildPath -eq 'node.exe') { $ChildPath = 'node.cmd' }
+            Microsoft.PowerShell.Management\Join-Path -Path $Path -ChildPath $ChildPath
+        }
+        function script:Get-WingetInstalledPackageIds {
+            param([switch]$Refresh)
+            $script:guardRefreshes++
+            return 'OpenJS.NodeJS.LTS'
+        }
+        function script:winget {
+            $script:guardWingetCalls++
+            if ($args[0] -ne 'uninstall') {
+                $script:guardUnexpectedCommands++
+                throw 'Only the simulated uninstall is permitted in the migration fixture.'
+            }
+            Remove-Item -LiteralPath $script:guardStandalone
+            $global:LASTEXITCODE = 0
+        }
+        function script:Ensure-DotfilesNvmUserPath { param($NvmExecutable) $script:guardPathChanges++ }
+        function script:Assert-MigrationGuardCase {
+            param(
+                [string]$Name,
+                [object]$SavedVersion = '26.13.1',
+                [switch]$MissingVersion,
+                [string]$DefaultVersion = '26.13.1',
+                [int]$DefaultExit = 0,
+                [string]$RuntimeVersion = '26.13.1',
+                [int]$RuntimeExit = 0,
+                [string[]]$GlobalPackages = @(),
+                [string]$AdoptedJson = '{"dependencies":{}}',
+                [switch]$ShouldSucceed
+            )
+            $script:guardInventory = [ordered]@{ GlobalPackages = @($GlobalPackages) }
+            if (-not $MissingVersion) { $script:guardInventory['NodeVersion'] = $SavedVersion }
+            $script:guardDefaultVersion = $DefaultVersion
+            $script:guardDefaultExit = $DefaultExit
+            $script:guardRefreshes = 0
+            $script:guardWingetCalls = 0
+            $script:guardUnexpectedCommands = 0
+            $script:guardPathChanges = 0
+            Set-Content -LiteralPath $script:guardStandalone -Value 'standalone fixture'
+            $versionRoot = Join-Path $script:guardRoot "v$DefaultVersion"
+            $npmFile = Join-Path $versionRoot 'node_modules\npm\bin\npm-cli.js'
+            New-Item -ItemType Directory -Path (Split-Path -Parent $npmFile) -Force | Out-Null
+            Set-Content -LiteralPath $npmFile -Value 'npm fixture; executed only by the fake node command'
+            $fakeNode = Join-Path $versionRoot 'node.cmd'
+            @(
+                '@echo off'
+                'if "%~1"=="--version" ('
+                "  echo v$RuntimeVersion"
+                "  exit /b $RuntimeExit"
+                ')'
+                "echo $AdoptedJson"
+                'exit /b 0'
+            ) | Set-Content -LiteralPath $fakeNode -Encoding ASCII
+            $failed = $false
+            try { Invoke-DotfilesNvmBootstrap -NonInteractive -ExplicitMigration } catch { $failed = $true }
+            $expectedCalls = if ($ShouldSucceed) { 1 } else { 0 }
+            if ($failed -eq [bool]$ShouldSucceed -or $script:guardWingetCalls -ne $expectedCalls -or $script:guardRefreshes -ne $expectedCalls -or $script:guardPathChanges -ne $expectedCalls -or $script:guardUnexpectedCommands -ne 0) {
+                throw "Migration guard case '$Name' had an unexpected result or reached the uninstall/PATH boundary incorrectly."
+            }
+            if ((Test-Path -LiteralPath $script:guardStandalone) -eq [bool]$ShouldSucceed -or -not (Test-Path -LiteralPath $script:guardInventoryPath)) {
+                throw "Migration guard case '$Name' did not preserve the expected standalone/inventory state."
+            }
+        }
+        Assert-MigrationGuardCase -Name 'different default, no globals' -DefaultVersion '24.22.1'
+        Assert-MigrationGuardCase -Name 'different default, matching globals' -DefaultVersion '24.22.1' -GlobalPackages @('example@1.2.3') -AdoptedJson '{"dependencies":{"example":{"version":"1.2.3"}}}'
+        Assert-MigrationGuardCase -Name 'missing original version' -MissingVersion
+        Assert-MigrationGuardCase -Name 'invalid original version' -SavedVersion '26.13'
+        Assert-MigrationGuardCase -Name 'non-string original version' -SavedVersion 26
+        Assert-MigrationGuardCase -Name 'default command failed with valid output' -DefaultExit 1
+        Assert-MigrationGuardCase -Name 'retained executable changed version' -RuntimeVersion '24.22.1'
+        Assert-MigrationGuardCase -Name 'retained executable failed with valid output' -RuntimeExit 1
+        Assert-MigrationGuardCase -Name 'same version, missing global package' -GlobalPackages @('example@1.2.3')
+        Assert-MigrationGuardCase -Name 'same-version retry, no globals' -ShouldSucceed
+        Assert-MigrationGuardCase -Name 'same-version retry, matching globals' -GlobalPackages @('example@1.2.3') -AdoptedJson '{"dependencies":{"example":{"version":"1.2.3"}}}' -ShouldSucceed
+    } $migrationRoot
+} finally {
+    Remove-Item -LiteralPath $migrationRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
+}
+
 Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsPackages.psm1') -Force
 $global:dotfilesTestWingetIds = @('OpenJS.NodeJS.LTS')
 $global:dotfilesTestWingetExports = 0
