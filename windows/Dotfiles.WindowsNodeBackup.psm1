@@ -43,6 +43,7 @@ function Get-DotfilesSnapshotEntries {
 
     $items = @($rootItem) + @(Get-ChildItem -LiteralPath $rootPath -Recurse -Force -ErrorAction Stop)
     foreach ($item in $items) {
+        $item.Refresh()
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Snapshot source contains a reparse point: $($item.FullName)" }
         if ($item.Attributes -band ([IO.FileAttributes]::Encrypted -bor [IO.FileAttributes]::Offline)) { throw "Snapshot source contains encrypted or offline data: $($item.FullName)" }
         $streams = @(Get-Item -LiteralPath $item.FullName -Stream * -ErrorAction Stop | Where-Object { $_.Stream -ne ':$DATA' })
@@ -123,9 +124,15 @@ function Save-DotfilesNodeFileBackup {
             $current = $afterByPath[$entry.RelativePath]
             if (-not $current -or $current.Directory -ne $entry.Directory -or $current.Length -ne $entry.Length -or $current.Hash -ne $entry.Hash) { throw "Node file content changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
             if ($current.Attributes -ne $entry.Attributes) { throw "Node file attributes changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
-            if ([math]::Abs($current.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) { throw "Node file timestamp changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
+            if ([math]::Abs($current.LastWriteUtc - $entry.LastWriteUtc) -gt [TimeSpan]::TicksPerSecond) {
+                # Windows can flush a directory's last-write time late. Every
+                # descendant and file hash was checked, so record the latest time.
+                if ($entry.Directory) { $entry.LastWriteUtc = $current.LastWriteUtc }
+                else { throw "Node file timestamp changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
+            }
             if ($current.Security -ne $entry.Security) { throw "Node file security changed during backup at '$($entry.RelativePath)' in $($snapshot.Name); inspect $snapshotPath and retry." }
         }
+        Set-DotfilesSnapshotDirectoryTimes -Root $target -Entries $snapshot.Entries
     }
     $manifestPath = Join-Path $snapshotPath 'manifest.json'
     [ordered]@{ Version = 1; CreatedAt = (Get-Date).ToString('o'); Sources = $snapshots } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding UTF8 -ErrorAction Stop

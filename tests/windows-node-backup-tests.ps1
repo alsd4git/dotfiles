@@ -59,20 +59,26 @@ try {
     @{ NpmExecutable = $fakeNpm; NodeExecutable = (Join-Path $runtime 'node.exe') } | ConvertTo-Json | Set-Content -LiteralPath $inventoryFile
     Import-Module (Join-Path $repoRoot 'windows/Dotfiles.WindowsNode.psm1') -Force
     $nodeModule = Get-Module Dotfiles.WindowsNode
+    $defaultSupported = & $nodeModule { param($appData) Test-DotfilesNvmCommunityGlobalPrefix -Prefix (Join-Path $appData 'npm') -AppData $appData } $resolvedRoot
+    $customSupported = & $nodeModule { param($custom, $appData) Test-DotfilesNvmCommunityGlobalPrefix -Prefix $custom -AppData $appData } $prefix $resolvedRoot
+    if (-not $defaultSupported -or $customSupported) { throw 'NVM Community prefix detection is incorrect.' }
     & $nodeModule {
         param($fixtureInventory, $fixtureRuntime)
         $script:fixtureInventory = $fixtureInventory
         $script:fixtureRuntime = $fixtureRuntime
         $script:attemptedInstall = 0
+        $script:backupAttempted = 0
         function script:Get-DotfilesNodeState { [pscustomobject]@{ HasLegacyNvm = $false; OtherNodePaths = @(); HasStandaloneNode = $true; StandaloneIds = @('OpenJS.NodeJS.LTS'); StandalonePaths = @($script:fixtureRuntime); NvmExecutable = $null } }
         function script:Save-DotfilesNodeInventory { param($State) $script:fixtureInventory }
-        function script:Save-DotfilesNodeFileBackup { param($RuntimeDirectory, $GlobalPrefix, $DestinationRoot) throw 'Simulated backup failure' }
+        function script:Test-DotfilesNvmCommunityGlobalPrefix { param($Prefix, $AppData) $true }
+        function script:Save-DotfilesNodeFileBackup { param($RuntimeDirectory, $GlobalPrefix, $DestinationRoot) $script:backupAttempted++; throw 'Simulated backup failure' }
         function script:winget { $script:attemptedInstall++ }
     } $inventoryFile (Join-Path $runtime 'node.exe')
     $failed = $false
     try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
     $attemptedInstall = & $nodeModule { $script:attemptedInstall }
-    if (-not $failed -or $attemptedInstall -ne 0) { throw 'A backup failure must stop before NVM installation.' }
+    $backupAttempted = & $nodeModule { $script:backupAttempted }
+    if (-not $failed -or $attemptedInstall -ne 0 -or $backupAttempted -ne 1) { throw 'A backup failure must stop before NVM installation.' }
     Write-Host 'Node backup fixture tests passed.'
 } finally {
     if ((Test-Path -LiteralPath $resolvedRoot) -and (Resolve-Path -LiteralPath $resolvedRoot).Path.StartsWith($safePrefix, [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $resolvedRoot -Recurse -Force }

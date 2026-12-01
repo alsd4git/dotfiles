@@ -34,6 +34,16 @@ Invoke-DotfilesNvmBootstrap -DryRun -ExplicitMigration
 Invoke-DotfilesNvmBootstrap -NonInteractive
 if (-not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'Dry-run or noninteractive mode changed the installation.' }
 
+$previousPrefix = $env:npm_config_prefix
+try {
+    $env:npm_config_prefix = Join-Path $env:RUNNER_TEMP 'custom-global-prefix'
+    $failed = $false
+    try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
+    if (-not $failed -or -not (Test-Path -LiteralPath $standaloneNode) -or (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Author Software\nvm\nvm.exe'))) { throw 'A custom global prefix must stop before NVM installation.' }
+} finally {
+    $env:npm_config_prefix = $previousPrefix
+}
+
 $module = Get-Module Dotfiles.WindowsNode
 & $module {
     $script:injectedInventoryFailureCount = 0
@@ -56,7 +66,7 @@ $failed = $false
 try { Invoke-DotfilesNvmBootstrap -ExplicitMigration } catch { $failed = $true }
 $injected = & $module { $script:injectedVerificationFailureCount }
 if (-not $failed -or $injected -ne 1) { throw 'Expected the post-adoption verification failure.' }
-$initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json')
+$initialInventories = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'dotfiles\node-migration') -Filter 'before-nvm-*.json' | Where-Object { @((Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).GlobalPackages) -contains 'is-number@7.0.0' })
 if ($initialInventories.Count -ne 1) { throw 'Recovery inventory was not saved before the failure.' }
 $initialInventory = Get-Content -LiteralPath $initialInventories[0].FullName -Raw | ConvertFrom-Json
 if ($initialInventory.NodeVersion -ne '26.13.1' -or @($initialInventory.GlobalPackages) -notcontains 'is-number@7.0.0') { throw 'Recovery inventory is incomplete.' }

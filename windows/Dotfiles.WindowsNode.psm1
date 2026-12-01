@@ -123,6 +123,14 @@ function Get-DotfilesStandaloneNodeInfo {
     return [pscustomobject]@{ Path = $nodePath; Version = $Matches[1] }
 }
 
+function Test-DotfilesNvmCommunityGlobalPrefix {
+    param([Parameter(Mandatory = $true)][string]$Prefix, [Parameter(Mandatory = $true)][string]$AppData)
+    if ($Prefix -notmatch '^[A-Za-z]:[\\/]' -or $AppData -notmatch '^[A-Za-z]:[\\/]') { return $false }
+    $actual = [IO.Path]::GetFullPath($Prefix).TrimEnd('\')
+    $supported = [IO.Path]::GetFullPath((Join-Path $AppData 'npm')).TrimEnd('\')
+    return $actual.Equals($supported, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Save-DotfilesNodeInventory {
     param([Parameter(Mandatory = $true)][psobject]$State)
 
@@ -319,6 +327,9 @@ function Invoke-DotfilesNvmBootstrap {
             $savedInventory = Get-Content -LiteralPath $backup -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
             $globalPrefix = @(& $savedInventory.NpmExecutable config get prefix 2>$null)
             if ($LASTEXITCODE -ne 0 -or $globalPrefix.Count -ne 1 -or [string]::IsNullOrWhiteSpace($globalPrefix[0])) { throw 'Cannot determine the npm global prefix; migration was cancelled.' }
+            if (-not $state.NvmExecutable -and (-not $env:APPDATA -or -not (Test-DotfilesNvmCommunityGlobalPrefix -Prefix $globalPrefix[0].Trim() -AppData $env:APPDATA))) {
+                throw 'NVM Community adoption only copies the default AppData npm prefix; a custom global prefix requires manual migration.'
+            }
             $fileBackup = Save-DotfilesNodeFileBackup -RuntimeDirectory (Split-Path -Parent $savedInventory.NodeExecutable) -GlobalPrefix $globalPrefix[0].Trim() -DestinationRoot (Split-Path -Parent $backup)
             Write-Host "  Verified Node file backup: $fileBackup"
         }
