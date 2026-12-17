@@ -91,7 +91,9 @@ $resolved = $null
 $sshd = Get-Command sshd.exe -ErrorAction SilentlyContinue
 if (-not (Get-Service -Name sshd -ErrorAction SilentlyContinue)) { Write-Warning 'OpenSSH Server service was not found; it will not be installed or started.' }
 if ($sshd) {
-    $config = @(& $sshd.Source -T -C "user=$env:USERNAME,host=localhost,addr=127.0.0.1" 2>$null)
+    # Windows OpenSSH normalizes Match User patterns to lowercase.
+    $localUser = $env:USERNAME.ToLowerInvariant()
+    $config = @(& $sshd.Source -T -C "user=$localUser,host=localhost,addr=127.0.0.1" 2>$null)
     if ($LASTEXITCODE -eq 0) {
         $line = @($config | Where-Object { $_ -match '^authorizedkeysfile\s+' } | Select-Object -First 1)
         if ($line.Count -eq 1) {
@@ -102,11 +104,12 @@ if ($sshd) {
 if ($Destination -and $resolved -and $Destination -ne $resolved) { throw 'Selected destination conflicts with the effective sshd configuration.' }
 if ($resolved) { Write-Warning 'The sshd configuration was checked for localhost; Match rules can select a different file for remote clients.' }
 if ($Destination -and -not $resolved) { Write-Warning 'The effective AuthorizedKeysFile could not be verified; confirm that this destination matches sshd_config.' }
-if (-not $Destination) { $Destination = $resolved }
+if (-not $Destination -and $resolved) { $Destination = $resolved }
 if (-not $Destination) {
     Write-Warning 'Could not determine the effective AuthorizedKeysFile. Check sshd_config before selecting a destination.'
-    $Destination = Read-Host 'Destination (User/Administrators; anything else cancels)'
-    if ($Destination -notin @('User', 'Administrators')) { throw 'No destination selected.' }
+    $selection = Read-Host 'Destination (User/Administrators; anything else cancels)'
+    if ($selection -notin @('User', 'Administrators')) { throw 'No destination selected.' }
+    $Destination = $selection
 }
 if ($Destination -eq 'Administrators') {
     if (-not $isAdminMember) { throw 'The shared administrators file is only intended for administrator accounts.' }

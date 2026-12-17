@@ -20,10 +20,11 @@ function Read-PublicKeys { param($Url) if ($script:failDownload) { throw 'Simula
 function Read-Host { param($Prompt) return $script:confirmation }
 function Get-Command {
     param($Name, $ErrorAction)
-    if ($Name -eq 'sshd.exe') { return $null }
+    if ($Name -eq 'sshd.exe') { return $script:sshdFixture }
     Microsoft.PowerShell.Core\Get-Command $Name -ErrorAction SilentlyContinue
 }
 
+$originalUsername = $env:USERNAME
 try {
     $identitySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $acl = New-Object Security.AccessControl.FileSecurity
@@ -39,6 +40,24 @@ try {
     $script:failDownload = $false
     $script:confirmation = 'n'
     $target = Get-UserSshTarget
+    $env:USERNAME = 'MixedCase'
+    $script:sshdFixture = [pscustomobject]@{ Source = {
+        if ($args[2] -cne 'user=mixedcase,host=localhost,addr=127.0.0.1') { throw 'Unexpected sshd connection context.' }
+        "authorizedkeysfile $script:effectiveFile"
+    } }
+    $script:effectiveFile = 'C:/custom/keys'
+    try {
+        Invoke-DotfilesSshKeyImport -Provider github -Username test-user
+        throw 'Unknown destination was selected automatically.'
+    } catch { if ($_.Exception.Message -ne 'No destination selected.') { throw } }
+    $script:effectiveFile = '.ssh/authorized_keys'
+    try {
+        Invoke-DotfilesSshKeyImport -Provider github -Username test-user -Destination Administrators
+        throw 'Conflicting destination was accepted.'
+    } catch { if ($_.Exception.Message -notlike 'Selected destination conflicts*') { throw } }
+    if (Test-Path -LiteralPath $target) { throw 'Unexpected write during destination checks.' }
+    $script:sshdFixture = $null
+    $env:USERNAME = $originalUsername
     Invoke-DotfilesSshKeyImport -Provider github -Username test-user -Destination User -DryRun
     if (Test-Path -LiteralPath $target) { throw 'Dry run created a target.' }
     Invoke-DotfilesSshKeyImport -Provider github -Username test-user -Destination User
@@ -72,6 +91,7 @@ try {
     if ([Convert]::ToBase64String($original) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($target))) { throw 'File changed after a control-character failure.' }
     Write-Host 'Windows SSH key import tests passed.'
 } finally {
+    $env:USERNAME = $originalUsername
     if ((Test-Path -LiteralPath $testRoot) -and $testRoot.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
