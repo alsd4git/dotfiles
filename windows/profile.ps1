@@ -51,7 +51,7 @@ function Ensure-ParentDirectory {
         return
     }
 
-    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    New-Item -ItemType Directory -Path $parent -Force -ErrorAction Ignore | Out-Null
 }
 
 #----------------------------------------------------------------
@@ -124,7 +124,8 @@ function rld {
 #----------------------------------------------------------------
 # OPTIONAL MODULES
 #----------------------------------------------------------------
-if (Get-Module -ListAvailable -Name PSReadLine) {
+$interactiveProfile = [Environment]::GetCommandLineArgs() -notcontains '-NonInteractive'
+if ($interactiveProfile -and ((Get-Module PSReadLine) -or (Get-Module -ListAvailable -Name PSReadLine))) {
     try {
         Set-PSReadLineOption -EditMode Windows
         Set-PSReadLineOption -HistorySearchCursorMovesToEnd
@@ -136,7 +137,7 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
     }
 }
 
-if (Get-Module -ListAvailable -Name Microsoft.WinGet.CommandNotFound) {
+if ($interactiveProfile -and (Get-Module -ListAvailable -Name Microsoft.WinGet.CommandNotFound)) {
     try {
         Import-Module Microsoft.WinGet.CommandNotFound -ErrorAction SilentlyContinue
     } catch {
@@ -149,80 +150,40 @@ if (Get-Module -ListAvailable -Name Microsoft.WinGet.CommandNotFound) {
 #----------------------------------------------------------------
 function Resolve-OhMyPoshThemesPath {
     $cachePath = Join-Path $env:LOCALAPPDATA 'dotfiles\windows\omp.path'
-    $candidates = @()
-
-    if (-not [string]::IsNullOrWhiteSpace($env:DOTFILES_WINDOWS_OMP_THEMES_PATH)) {
-        $candidates += $env:DOTFILES_WINDOWS_OMP_THEMES_PATH
+    $cachedPath = if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+        Get-Content -LiteralPath $cachePath -TotalCount 1 -ErrorAction Ignore
     }
 
-    try {
-        $appxPackage = @(Get-AppxPackage -Name 'ohmyposh.cli' -ErrorAction SilentlyContinue) +
-            @(Get-AppxPackage -Name 'oh-my-posh' -ErrorAction SilentlyContinue) +
-            @(Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object {
-                $_.Name -like 'ohmyposh*' -or $_.PackageFamilyName -like 'ohmyposh*'
-            })
-
-        foreach ($package in $appxPackage | Select-Object -Unique) {
-            if ($package.InstallLocation) {
-                $candidates += (Join-Path $package.InstallLocation 'themes')
-            }
-        }
-    } catch {
-        # AppX package discovery is best-effort only.
-    }
-
-    $candidates += @(
+    # Store updates change the versioned theme directory. Only query AppX on a cache miss.
+    $candidates = @(
+        $env:DOTFILES_WINDOWS_OMP_THEMES_PATH
+        $env:POSH_THEMES_PATH
+        $cachedPath
         'C:\Program Files (x86)\oh-my-posh\themes'
         'C:\Program Files\oh-my-posh\themes'
     )
-
-    $windowsAppsRoot = 'C:\Program Files\WindowsApps'
-    if (Test-Path -LiteralPath $windowsAppsRoot) {
-        try {
-            $candidates += @(
-                Get-ChildItem -LiteralPath $windowsAppsRoot -Directory -Filter 'ohmyposh.cli_*' -ErrorAction SilentlyContinue |
-                    ForEach-Object { Join-Path $_.FullName 'themes' }
-            )
-        } catch {
-            # Access to WindowsApps can be restricted; ignore and fall back to explicit candidates.
-        }
-    }
-
-    if (Test-Path -LiteralPath $cachePath) {
-        $cachedPath = (Get-Content -LiteralPath $cachePath -Raw).Trim()
-        if (-not [string]::IsNullOrWhiteSpace($cachedPath)) {
-            $candidates += $cachedPath
-        }
-    }
-
-    $ompCommand = Get-Command oh-my-posh -ErrorAction SilentlyContinue
-    if ($ompCommand.Path) {
-        $binaryFolder = Split-Path -Parent $ompCommand.Path
-        $candidates = @(
-            (Join-Path (Split-Path -Parent $binaryFolder) 'themes')
-        ) + $candidates
-    }
-
     foreach ($candidate in $candidates) {
-        if ([string]::IsNullOrWhiteSpace($candidate)) {
-            continue
-        }
-
-        $themeFile = Join-Path $candidate 'tokyo.omp.json'
-        if (Test-Path -LiteralPath $themeFile) {
-            try {
-                Ensure-ParentDirectory -Path $cachePath
-                Set-Content -LiteralPath $cachePath -Value $candidate -NoNewline
-                $env:DOTFILES_WINDOWS_OMP_THEMES_PATH = $candidate
-            } catch {
-                # Cache writes are best-effort only.
-            }
-
+        if ($candidate -and [IO.File]::Exists("$candidate\tokyo.omp.json")) {
             return $candidate
         }
     }
 
-    return $null
+    $omp = Get-Command oh-my-posh.exe -CommandType Application -ErrorAction Ignore
+    if ($omp) {
+        $path = Join-Path (Split-Path -Parent (Split-Path -Parent $omp.Path)) 'themes'
+        if ([IO.File]::Exists("$path\tokyo.omp.json")) { return $path }
+    }
+
+    if (Get-Command Get-AppxPackage -ErrorAction Ignore) {
+        foreach ($package in (Get-AppxPackage -Name 'oh*posh*' -ErrorAction Ignore)) {
+            if (-not $package.InstallLocation) { continue }
+            $path = "$($package.InstallLocation)\themes"
+            if (-not [IO.File]::Exists("$path\tokyo.omp.json")) { continue }
+            Ensure-ParentDirectory -Path $cachePath
+            Set-Content -LiteralPath $cachePath -Value $path -NoNewline -ErrorAction Ignore
+            return $path
+        }
+    }
 }
 
 $OhMyPoshThemesPath = Resolve-OhMyPoshThemesPath
@@ -234,7 +195,7 @@ $env:DOTFILES_WINDOWS_OMP_THEMES_PATH = $OhMyPoshThemesPath
 #----------------------------------------------------------------
 # INIT SHELL
 #----------------------------------------------------------------
-if (Test-CommandExists oh-my-posh) {
+if ($interactiveProfile -and (Test-CommandExists oh-my-posh)) {
     try {
         oh-my-posh init pwsh --config "$OhMyPoshThemesPath\tokyo.omp.json" | Invoke-Expression
     } catch {
@@ -271,7 +232,9 @@ if (-not (Get-Command h -CommandType Alias -ErrorAction SilentlyContinue)) {
     Set-Alias h Get-History
 }
 
-Remove-Item Alias:a,Alias:aa -Force -ErrorAction SilentlyContinue
+foreach ($aliasName in 'a', 'aa', 'gl') {
+    if (Test-Path "Alias:$aliasName") { Remove-Item "Alias:$aliasName" -Force }
+}
 
 function a {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Name)
@@ -532,7 +495,6 @@ function lgr {
     git log "origin/release..$branch" @args
 }
 
-Remove-Item Alias:gl -Force -ErrorAction SilentlyContinue
 Set-Alias gl Invoke-GitPullRebase -Force
 
 #----------------------------------------------------------------
